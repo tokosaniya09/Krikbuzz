@@ -147,6 +147,36 @@ curl -X POST http://localhost:3000/api/auth/login \
   - `health.test.ts` (1 test): health endpoint
   - `auth.test.ts` (21 tests): all auth rules including new requirements
 
+### Phase 3 — Simulator and Scoreboard (2026-12-23) — Started
+
+**Step 3a: computeScoreboard pure function with unit tests**
+- Created `shared/src/scoreboard.ts` with `computeScoreboard(balls: Ball[]): Scoreboard` — pure function, no side effects, no database calls
+- Exported from `shared/src/index.ts` for use across server and web
+- 27 comprehensive unit tests in `shared/src/scoreboard.test.ts` covering:
+  - Empty balls (zeroed scoreboard)
+  - Normal legal balls (runs, wickets, overs, batter/bowler stats)
+  - Wides (runs to total, not batter, not legal ball)
+  - No-balls (runs to total, wicket on no-ball doesn't count)
+  - Byes and legbyes (runs to total, not batter runs, but legal balls)
+  - Wickets (count on legal, not on no-ball)
+  - 6th legal ball boundary (overs formatting: 1.0, 2.0)
+  - Innings ending mid-over (incomplete overs, run rate projection)
+  - Bowler overs display (X.Y format)
+  - Run rate edge cases (zero overs)
+  - Complex mixed scenarios
+  - Multiple batters and bowlers
+
+**Step 3b: Refactor server to use computeScoreboard**
+- Updated `server/src/routes/matches.ts`: Removed duplicated scoreboard calculation logic, now calls `computeScoreboard(transformedBalls)` from shared
+- Updated `server/src/ws/handler.ts`: Removed `calculateScoreboard` database function, now uses `computeScoreboard` from shared for both missed balls replay and current state
+- Both files now transform DB balls to shared `Ball[]` type and delegate to pure function
+
+**Verified:**
+- `npm run build` → all 3 workspaces compile (shared, server, web)
+- `npm run test --workspace=shared` → 27 tests pass
+- `npm run test:server` → 27 tests pass
+- Total: 54 tests pass across shared + server
+
 ---
 
 ## Errors and Fixes

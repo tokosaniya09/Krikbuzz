@@ -1,9 +1,7 @@
 import { Router, Response } from 'express';
 import { db, schema } from '../db/index.js';
 import { eq, desc, and, sql, inArray } from 'drizzle-orm';
-import { MatchListResponse, BallsResponse, LeaderboardResponse, LeaderboardEntry, Ball, ErrorResponse, Scoreboard } from '@krikbuzz/shared';
-import { AuthenticatedRequest } from '../middleware/auth.js';
-import { authMiddleware } from '../middleware/auth.js';
+import { MatchListResponse, BallsResponse, LeaderboardResponse, LeaderboardEntry, Ball, ErrorResponse, computeScoreboard } from '@krikbuzz/shared';
 
 const router = Router();
 
@@ -43,57 +41,33 @@ router.get('/:id', async (req, res: Response<any | ErrorResponse>) => {
     openForPredictions = currentOver + 1;
   }
 
-  // Calculate scoreboard from balls
+  // Calculate scoreboard from balls using shared computeScoreboard
   const allBalls = await db.select().from(schema.balls)
     .where(and(eq(schema.balls.matchId, req.params.id), eq(schema.balls.cycle, currentCycle), eq(schema.balls.innings, currentInnings)))
     .orderBy(schema.balls.seq);
 
-  let runs = 0;
-  let wickets = 0;
-  let legalBalls = 0;
-  const batterStats = new Map<string, { runs: number; balls: number }>();
-  const bowlerStats = new Map<string, { overs: number; runs: number; wickets: number }>();
+  // Transform to shared Ball type
+  const transformedBalls: Ball[] = allBalls.map(b => ({
+    id: b.id,
+    matchId: b.matchId,
+    seq: b.seq,
+    cycle: b.cycle,
+    innings: b.innings as 1 | 2,
+    over: b.over,
+    ballInOver: b.ballInOver,
+    batter: b.batter,
+    bowler: b.bowler,
+    runs: b.runs,
+    extraType: b.extraType as any,
+    extraRuns: b.extraRuns,
+    isLegal: b.isLegal,
+    isWicket: b.isWicket,
+    wicketType: b.wicketType as any,
+    commentary: b.commentary || undefined,
+    createdAt: new Date(b.createdAt),
+  }));
 
-  for (const ball of allBalls) {
-    runs += ball.runs + ball.extraRuns;
-    if (ball.isWicket) wickets++;
-    if (ball.isLegal) legalBalls++;
-
-    // Batter stats
-    const batterKey = ball.batter;
-    const bStat = batterStats.get(batterKey) || { runs: 0, balls: 0 };
-    bStat.runs += ball.runs;
-    if (ball.isLegal) bStat.balls++;
-    batterStats.set(batterKey, bStat);
-
-    // Bowler stats
-    const bowlerKey = ball.bowler;
-    const bwStat = bowlerStats.get(bowlerKey) || { overs: 0, runs: 0, wickets: 0 };
-    bwStat.runs += ball.runs + ball.extraRuns;
-    if (ball.isWicket) bwStat.wickets++;
-    // Overs calculation for bowler
-    bowlerStats.set(bowlerKey, bwStat);
-  }
-
-  // Current batter and bowler (from latest ball)
-  const currentBatter = latestBalls[0]?.batter || 'TBD';
-  const currentBowler = latestBalls[0]?.bowler || 'TBD';
-  const batterInfo = batterStats.get(currentBatter) || { runs: 0, balls: 0 };
-  const bowlerInfo = bowlerStats.get(currentBowler) || { overs: 0, runs: 0, wickets: 0 };
-
-  const overs = Math.floor(legalBalls / 6);
-  const ballsInOver = legalBalls % 6;
-  const oversStr = `${overs}.${ballsInOver}`;
-  const runRate = overs > 0 ? Math.round((runs / overs) * 10) / 10 : runs * 6 / Math.max(1, ballsInOver);
-
-  const scoreboard: Scoreboard = {
-    runs,
-    wickets,
-    overs: oversStr,
-    runRate,
-    batter: { name: currentBatter, runs: batterInfo.runs, balls: batterInfo.balls },
-    bowler: { name: currentBowler, overs: Math.floor(legalBalls / 6) + (ballsInOver / 10), runs: bowlerInfo.runs, wickets: bowlerInfo.wickets },
-  };
+  const scoreboard = computeScoreboard(transformedBalls);
 
   res.json({
     match: match[0],

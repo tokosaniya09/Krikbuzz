@@ -3,7 +3,7 @@ import { IncomingMessage } from 'http';
 import { parse } from 'url';
 import { db, schema } from '../db/index.js';
 import { eq, and, sql } from 'drizzle-orm';
-import { WSMessage, WSBall, Scoreboard, Ball } from '@krikbuzz/shared';
+import { WSMessage, WSBall, Scoreboard, Ball, computeScoreboard } from '@krikbuzz/shared';
 
 // Track connected clients per match
 const clients = new Map<string, Set<WebSocket>>();
@@ -67,7 +67,38 @@ async function sendMissedBalls(ws: WebSocket, matchId: string, since: number) {
     .orderBy(schema.balls.seq);
 
   for (const ball of balls) {
-    const scoreboard = await calculateScoreboard(matchId, ball.cycle, ball.innings, ball.seq);
+    // Get all balls up to this one for scoreboard calculation
+    const allBallsUpToSeq = await db.select().from(schema.balls)
+      .where(and(
+        eq(schema.balls.matchId, matchId),
+        eq(schema.balls.cycle, ball.cycle),
+        eq(schema.balls.innings, ball.innings),
+        sql`${schema.balls.seq} <= ${ball.seq}`
+      ))
+      .orderBy(schema.balls.seq);
+
+    const transformedBalls: Ball[] = allBallsUpToSeq.map(b => ({
+      id: b.id,
+      matchId: b.matchId,
+      seq: b.seq,
+      cycle: b.cycle,
+      innings: b.innings as 1 | 2,
+      over: b.over,
+      ballInOver: b.ballInOver,
+      batter: b.batter,
+      bowler: b.bowler,
+      runs: b.runs,
+      extraType: b.extraType as any,
+      extraRuns: b.extraRuns,
+      isLegal: b.isLegal,
+      isWicket: b.isWicket,
+      wicketType: b.wicketType as any,
+      commentary: b.commentary || undefined,
+      createdAt: new Date(b.createdAt),
+    }));
+
+    const scoreboard = computeScoreboard(transformedBalls);
+
     const msg: WSBall = {
       type: 'ball',
       seq: ball.seq,
@@ -101,7 +132,37 @@ async function sendCurrentState(ws: WebSocket, matchId: string) {
   if (latestBall.length === 0) return;
 
   const ball = latestBall[0];
-  const scoreboard = await calculateScoreboard(matchId, ball.cycle, ball.innings, ball.seq);
+
+  // Get all balls in this cycle/innings for scoreboard
+  const allBalls = await db.select().from(schema.balls)
+    .where(and(
+      eq(schema.balls.matchId, matchId),
+      eq(schema.balls.cycle, ball.cycle),
+      eq(schema.balls.innings, ball.innings)
+    ))
+    .orderBy(schema.balls.seq);
+
+  const transformedBalls: Ball[] = allBalls.map(b => ({
+    id: b.id,
+    matchId: b.matchId,
+    seq: b.seq,
+    cycle: b.cycle,
+    innings: b.innings as 1 | 2,
+    over: b.over,
+    ballInOver: b.ballInOver,
+    batter: b.batter,
+    bowler: b.bowler,
+    runs: b.runs,
+    extraType: b.extraType as any,
+    extraRuns: b.extraRuns,
+    isLegal: b.isLegal,
+    isWicket: b.isWicket,
+    wicketType: b.wicketType as any,
+    commentary: b.commentary || undefined,
+    createdAt: new Date(b.createdAt),
+  }));
+
+  const scoreboard = computeScoreboard(transformedBalls);
 
   // Determine open for predictions
   const openForPredictions = ball.over + 1;
@@ -117,60 +178,6 @@ async function sendCurrentState(ws: WebSocket, matchId: string) {
   if (ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify(overStartMsg));
   }
-}
-
-async function calculateScoreboard(matchId: string, cycle: number, innings: number, upToSeq: number): Promise<Scoreboard> {
-  const balls = await db.select().from(schema.balls)
-    .where(and(
-      eq(schema.balls.matchId, matchId),
-      eq(schema.balls.cycle, cycle),
-      eq(schema.balls.innings, innings),
-      sql`${schema.balls.seq} <= ${upToSeq}`
-    ))
-    .orderBy(schema.balls.seq);
-
-  let runs = 0;
-  let wickets = 0;
-  let legalBalls = 0;
-  const batterStats = new Map<string, { runs: number; balls: number }>();
-  const bowlerStats = new Map<string, { overs: number; runs: number; wickets: number }>();
-
-  for (const ball of balls) {
-    runs += ball.runs + ball.extraRuns;
-    if (ball.isWicket) wickets++;
-    if (ball.isLegal) legalBalls++;
-
-    const batterKey = ball.batter;
-    const bStat = batterStats.get(batterKey) || { runs: 0, balls: 0 };
-    bStat.runs += ball.runs;
-    if (ball.isLegal) bStat.balls++;
-    batterStats.set(batterKey, bStat);
-
-    const bowlerKey = ball.bowler;
-    const bwStat = bowlerStats.get(bowlerKey) || { overs: 0, runs: 0, wickets: 0 };
-    bwStat.runs += ball.runs + ball.extraRuns;
-    if (ball.isWicket) bwStat.wickets++;
-    bowlerStats.set(bowlerKey, bwStat);
-  }
-
-  const currentBatter = balls[balls.length - 1]?.batter || 'TBD';
-  const currentBowler = balls[balls.length - 1]?.bowler || 'TBD';
-  const batterInfo = batterStats.get(currentBatter) || { runs: 0, balls: 0 };
-  const bowlerInfo = bowlerStats.get(currentBowler) || { overs: 0, runs: 0, wickets: 0 };
-
-  const overs = Math.floor(legalBalls / 6);
-  const ballsInOver = legalBalls % 6;
-  const oversStr = `${overs}.${ballsInOver}`;
-  const runRate = overs > 0 ? Math.round((runs / overs) * 10) / 10 : runs * 6 / Math.max(1, ballsInOver);
-
-  return {
-    runs,
-    wickets,
-    overs: oversStr,
-    runRate,
-    batter: { name: currentBatter, runs: batterInfo.runs, balls: batterInfo.balls },
-    bowler: { name: currentBowler, overs: Math.floor(legalBalls / 6) + (ballsInOver / 10), runs: bowlerInfo.runs, wickets: bowlerInfo.wickets },
-  };
 }
 
 export function broadcastToMatch(matchId: string, message: WSMessage) {

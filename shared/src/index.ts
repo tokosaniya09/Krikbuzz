@@ -226,6 +226,8 @@ export interface ErrorResponse {
 }
 
 // Helper functions
+export { computeScoreboard } from './scoreboard.js';
+
 export function getBucketFromRuns(runs: number): Bucket {
   if (runs <= 5) return '0-5';
   if (runs <= 10) return '6-10';

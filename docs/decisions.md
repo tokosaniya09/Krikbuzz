@@ -147,6 +147,31 @@ Client → Server on connect: query params `matchId=<id>&since=<seq>` (optional 
 
 ---
 
+## 12. Simulator Timing & Prediction Scoring (Phase 3)
+
+- **Decision:** Ball interval is `BALL_INTERVAL_MS` (default 2500ms). **No pauses** between overs, innings, or cycles — continuous ball stream. Any gap > 3000ms is logged as a warning.
+- **Decision:** Prediction scoring happens in the **same transaction** as the `over_result` insert. If scoring fails, the entire transaction rolls back and is retried (idempotent due to unique constraint on `over_results`).
+- **Decision:** Simulator starts **automatically on boot** when it acquires the advisory lock. `/simulate` endpoint: `start` is idempotent (returns 200 if already running). `pause` stops after current ball; simulator auto-resumes after `SIM_MAX_PAUSE_MS` (default 60s) to prevent indefinite pause. `resume` clears the pause flag.
+- **Decision:** Hub (event bus) **never silently drops a ball**. Clients detect gaps in `seq` and fetch missing balls via `GET /api/matches/:id/balls?since=X`.
+- **Reason:** Continuous timing simplifies the simulator and keeps the match tempo steady. Transactional scoring ensures exactly-once prediction scoring. Auto-start on boot ensures the demo match runs without manual intervention. Gap detection + replay endpoint handles client reconnection robustly.
+
+## 13. Shared Scoreboard Calculation (Phase 3)
+
+- **Decision:** Scoreboard computation is a **pure function** `computeScoreboard(balls: Ball[]): Scoreboard` in `@krikbuzz/shared`. It takes an array of `Ball` objects (chronological, oldest first) and returns the scoreboard. No side effects, no database calls.
+- **Usage:** Called from:
+  - `GET /api/matches/:id` (REST) — transforms DB rows to `Ball[]` and calls `computeScoreboard`
+  - WebSocket handler — for missed balls replay and current state
+- **Rules encoded:**
+  - Runs = runs off bat + extraRuns (wides, noballs, byes, legbyes all count)
+  - Wickets = only on legal balls; wicket on no-ball does NOT count
+  - Overs = legal balls / 6 (format "X.Y" where Y is 0-5 legal balls in current over)
+  - Batter stats: runs off bat only, balls faced = legal balls only
+  - Bowler stats: runs conceded (bat + extras), wickets (not on no-ball), overs = legal balls bowled / 6
+  - Run rate: runs per over (one decimal); if 0 overs completed, projects from balls faced
+- **Reason:** Single source of truth for scoreboard logic; eliminates duplication between REST and WebSocket; testable in isolation with 27 unit tests covering all cricket edge cases (wides, noballs, byes, legbyes, wickets on no-ball, mid-over innings end, run rate projection).
+
+---
+
 ## Open Decisions & Recommendations
 
 ### 1. LLM Provider

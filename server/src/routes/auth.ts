@@ -1,5 +1,5 @@
 import { Router, Response, Request } from 'express';
-import rateLimit from 'express-rate-limit';
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { z } from 'zod';
 import bcrypt from 'bcryptjs';
 import { db, schema } from '../db/index.js';
@@ -15,8 +15,8 @@ const router = Router();
 
 // ---- Rate limiters ----
 
-// Signup: generous, configurable via env
-const SIGNUP_MAX = parseInt(process.env.SIGNUP_RATE_LIMIT_MAX || '30', 10);
+// Signup: generous, configurable via env (default 200 per 15 min)
+const SIGNUP_MAX = parseInt(process.env.SIGNUP_RATE_LIMIT_MAX || '200', 10);
 const SIGNUP_WINDOW_MS = parseInt(process.env.SIGNUP_RATE_LIMIT_WINDOW_MS || String(15 * 60 * 1000), 10);
 
 const signupLimiter = process.env.NODE_ENV === 'test'
@@ -27,7 +27,7 @@ const signupLimiter = process.env.NODE_ENV === 'test'
       message: { error: { code: 'RATE_LIMITED', message: 'Too many signup attempts, try again later' } },
       standardHeaders: true,
       legacyHeaders: false,
-      keyGenerator: (req) => req.ip || 'unknown',
+      keyGenerator: (req) => ipKeyGenerator(req.ip || 'unknown'),
     });
 
 // Login: failed attempts only, keyed by IP+email, 10 per 15 min
@@ -40,16 +40,22 @@ const loginLimiter = process.env.NODE_ENV === 'test'
       standardHeaders: true,
       legacyHeaders: false,
       skipSuccessfulRequests: true,
-      keyGenerator: (req) => `${req.ip || 'unknown'}:${(req.body?.email || '').toLowerCase()}`,
+      keyGenerator: (req) => `${ipKeyGenerator(req.ip || 'unknown')}:${(req.body?.email || '').toLowerCase()}`,
     });
 
 // ---- Validation schemas ----
 
 const emailSchema = z.string().trim().toLowerCase().email();
 
+// Password: min 8 chars, max 72 bytes (bcrypt limit)
+const passwordSchema = z.string().min(8).refine(
+  (val) => Buffer.byteLength(val, 'utf8') <= 72,
+  { message: 'Password must be at most 72 bytes' }
+);
+
 const signupSchema = z.object({
   email: emailSchema,
-  password: z.string().min(8).max(72), // bcrypt truncates at 72 bytes
+  password: passwordSchema,
   name: z.string().min(1).max(100),
 });
 
