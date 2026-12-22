@@ -1,0 +1,176 @@
+# Krikbuzz Live — Architectural Decisions & Specifications
+
+This document records the core architectural decisions, business rules, and design choices for Krikbuzz Live, along with their rationale.
+
+## 1. Prediction Lock Rule
+- **Decision:** Predictions for over N+1 open when over N starts (the innings' first ball opens over 1) and lock strictly at over N+1's first ball. The simulator inserts an 8–10 second pause between overs. At the start of each innings (including the first innings of a new cycle), the Over 1 prediction window opens during the innings break and locks at Over 1's first ball.
+- **Reason:** Gives fans a clear, time-boxed window to predict the upcoming over before it starts; enforced on the server to prevent any late submissions after the over begins.
+
+## 2. Neighbouring Buckets ("3 for the next one")
+- **Decision:** Scoring awards **10 points** for an exact bucket match and **3 points** for a neighbouring bucket. Neighbour pairs are: `0-5` ↔ `6-10`, and `6-10` ↔ `11+`. `0-5` and `11+` are **not** neighbours.
+- **Reason:** A simple, deterministic rule that rewards a prediction only one bucket away from the actual result, without rewarding guesses that are two buckets away.
+
+## 3. Match Looping & Cycle
+- **Decision:** The demo match uses a single `cycle` counter (integer, starts at 1, increments on each loop). Sequence numbers (`seq`) are global and monotonically increasing per match across all cycles. The scoreboard is computed per `(cycle, innings)`.
+- **Reason:** Clean separation of scoring and predictions across demo loops; `seq` uniqueness for replay is preserved; predictions remain unique per `(user, match, cycle, innings, over)`.
+
+## 4. Scoring an Over Only Once
+- **Decision:** When the last ball of an over is inserted, the same transaction inserts an `over_result` row with a unique constraint on `(match_id, cycle, innings, over)`. This row stores the actual runs scored and the **actual bucket**; scoring logic runs in that transaction to award points to fans. If the row already exists, scoring is skipped.
+- **Reason:** Database-level uniqueness guarantees exactly-once scoring even under concurrent workers or retries.
+
+## 5. Single Simulator Instance
+- **Decision:** The simulator acquires a PostgreSQL advisory lock by hashing a fixed name (e.g., `'krikbuzz-simulator-demo'`) to a 64-bit integer and calling `pg_try_advisory_lock` on a **dedicated, long-lived connection**. The lock holder runs the ball loop; other instances poll (retry every few seconds) instead of exiting. On startup, the simulator resumes from the maximum `seq` in the `balls` table for the demo match.
+- **Reason:** Simple, zero-infrastructure leader election that survives restarts and ensures exactly one active simulator without thundering-herd exits.
+
+## 6. First Admin Creation
+- **Decision:** A database seed script (`npm run db:seed`) creates the initial admin user. The admin's password is read from an environment variable (`SEED_ADMIN_PASSWORD`), never hard-coded or committed.
+- **Reason:** Secure bootstrapping without exposing an unprotected escalation endpoint; password rotates via env var.
+
+## 7. Public Reads and WebSocket
+- **Decision:** GET endpoints for matches, balls, leaderboard, and chat history, and the WebSocket connection (`/ws`), are publicly accessible without authentication. Authentication (`Bearer token`) is required only for actions: predictions, chat messages, ask, and simulator controls.
+- **Decision on Ask:** `POST /api/matches/:id/ask` is an HTTP POST endpoint returning `{ "answer": "..." }`.
+- **Reason:** Frictionless fan experience for viewing; auth only where users write data.
+
+## 8. Moderation Pipeline
+- **Decision:** Chat messages are rate-limited first (5 messages / 10 seconds). Then passed to the LLM moderator with a **2-second timeout**. If the LLM times out, errors, or is unavailable, a keyword filter runs (block on match, allow otherwise). **Blocked messages receive HTTP 422 and are never stored or broadcast.** If the LLM is down entirely, ball commentary falls back to a deterministic template line generated from the ball data.
+- **Reason:** Ensures latency bounds and availability for chat moderation; provides a safe default for commentary when the LLM is unreachable. No "pending" state—decisions are synchronous.
+
+## 9. Innings Ending Mid-Over
+- **Decision:** If an innings ends (all out or target reached) mid-over, the incomplete over is **not scored for predictions**. The `over_result` row is not created for that over. The next innings begins with Over 1; predictions for Over 1 of the new innings open during the innings break and lock at Over 1's first ball.
+- **Reason:** Predictions are for full overs; a truncated over has no meaningful bucket. This avoids partial or unfair scoring.
+
+## 10. Late Joiners
+- **Decision:** Late joiners (new WebSocket connections or page loads) get current state — scoreboard, open over for predictions, and match info — from `GET /api/matches/:id`. The WebSocket `since` parameter is used only for replaying missed balls after reconnect.
+- **Reason:** Keeps WebSocket connection simple (ball stream only); initial state loaded via standard REST.
+
+---
+
+## Phase 1 Plan: Setup & Schema
+
+### A. Drizzle Schema (Tables)
+
+| Table | Key Columns | Constraints / Indexes |
+| :--- | :--- | :--- |
+| **users** | `id` (PK, uuid), `email` (unique), `password_hash`, `name`, `role` (`fan` \| `admin`), `created_at` | `email` unique; `role` check |
+| **matches** | `id` (PK, text e.g. `'demo'`), `name`, `status`, `created_at` | PK on `id` |
+| **balls** | `id` (PK, uuid), `match_id` (FK), `seq` (int, **global, monotonic, assigned by simulator as last+1**), `cycle` (int), `innings` (1 \| 2), `over` (int), `ball_in_over` (1–6, **number of legal balls bowled so far in this over**; wides/noballs do NOT increment this), `batter`, `bowler`, `runs` (0–6, runs off the bat), `extra_type` (`'none'` \| `'wide'` \| `'noball'` \| `'bye'` \| `'legbye'`), `extra_runs` (int, default 0), `is_legal` (boolean, true for legal deliveries), `is_wicket`, `wicket_type`, `commentary` (text, **nullable**), `created_at` | **Unique** `(match_id, seq)`; index `(match_id, cycle, innings, over, ball_in_over)` |
+| **predictions** | `id` (PK, uuid), `user_id` (FK), `match_id` (FK), `cycle` (int), `innings` (1 \| 2), `over` (int), `bucket` (`'0-5'` \| `'6-10'` \| `'11+'`), `points` (int, **nullable** until scored), `scored_at` (timestamp, nullable), `created_at` | **Unique** `(user_id, match_id, cycle, innings, over)`; **Index** `(match_id, user_id)`; FK to users, matches |
+| **over_results** | `id` (PK, uuid), `match_id` (FK), `cycle` (int), `innings` (1 \| 2), `over` (int), `actual_runs` (int), `actual_bucket`, `scored_at` | **Unique** `(match_id, cycle, innings, over)` — enforces score-once; FK to matches |
+| **chat_messages** | `id` (PK, uuid), `match_id` (FK), `user_id` (FK), `text`, `created_at` | Index `(match_id, created_at)`; FK to matches, users |
+| *(no leaderboard table)* | — | — |
+| *(no seed_admin table)* | — | — |
+
+**Notes on `balls` columns:**
+- `ball_in_over` is the **number of legal balls bowled so far in the over** (1–6). Wides and noballs do **not** increment it; they keep the same `ball_in_over` as the previous legal ball.
+- `seq` is the global ordering key (assigned by simulator as `max(seq) + 1`), not a DB sequence.
+- An over ends when `ball_in_over` reaches 6 (i.e., 6 legal balls bowled).
+- A delivery's **total runs** = `runs` + `extra_runs`. The over's bucket for scoring uses the **sum of total runs** across all 6 legal balls plus any extras in the over.
+- `extra_type` classifies the extra; `extra_runs` is the run value (1 for wide/noball, bye/legbye runs as scored).
+- `is_legal` = true for normal balls, false for wides/noballs.
+- `commentary` is nullable; it is filled asynchronously after the ball is committed and broadcast.
+- The ball is broadcast on WebSocket only after the transaction commits.
+
+### B. WebSocket Message Types (JSON)
+
+| Type | Direction | Payload | Notes |
+| :--- | :--- | :--- | :--- |
+| **ball** | Server → Client | `{ type: 'ball', seq: number, cycle: number, innings: 1\|2, over: number, ball_in_over: number, batter: string, bowler: string, runs: number, extra_type: string, extra_runs: number, is_legal: boolean, is_wicket: boolean, wicket_type?: string, scoreboard: Scoreboard }` | Broadcast every delivery **after commit**; `seq` strictly increasing; **no commentary** |
+| **commentary** | Server → Client | `{ type: 'commentary', seq: number, text: string }` | Sent separately once LLM generates (or template fallback); matches ball by `seq` |
+| **over_start** | Server → Client | `{ type: 'over_start', cycle: number, innings: 1\|2, over: number, open_for_predictions: number }` | `open_for_predictions` is the over number fans may now predict (i.e., the upcoming over). Reject predictions for any other over. |
+| **over_end** | Server → Client | `{ type: 'over_end', cycle: number, innings: 1\|2, over: number, actual_bucket: string, runs: number }` | Sent after last ball; carries the over result only. |
+| **chat** | Server → Client | `{ type: 'chat', id: string, user_id: string, user_name: string, text: string, created_at: string }` | Approved messages only (blocked = 422, never broadcast) |
+| **leaderboard_update** | Server → Client | `{ type: 'leaderboard_update', entries: [{ user_id, name, points }] }` | Sent after over scoring; points = sum of `predictions.points` per user (all-time for the match) |
+| **error** | Server → Client | `{ type: 'error', code: string, message: string }` | Reconnect hints, rate limit, etc. |
+| **ping / pong** | Both | `{ type: 'ping' }` / `{ type: 'pong' }` | Keep-alive |
+
+Client → Server on connect: query params `matchId=<id>&since=<seq>` (optional `since` for replay).
+
+**Scoreboard fields** (included in every `ball` message):
+```json
+{
+  "runs": number,
+  "wickets": number,
+  "overs": "X.Y",  // e.g., "12.3" = 12 overs 3 legal balls
+  "runRate": number,  // runs per over (one decimal)
+  "batter": { "name": string, "runs": number, "balls": number },
+  "bowler": { "name": string, "overs": number, "runs": number, "wickets": number }
+}
+```
+
+### C. Migration Steps
+
+1. **Initialize Drizzle config** (`drizzle.config.ts`) pointing to `server/db/schema.ts`.
+2. **Generate initial migration:** `npm run db:generate` → creates `server/db/migrations/0000_init.sql`.
+3. **Run migration on target database:** `npm run db:migrate` (applies up SQL) — **run as a separate release step**, NOT in the build script.
+4. **Run seed:** `npm run db:seed` (creates demo match `id='demo'`, seed admin from `SEED_ADMIN_PASSWORD`).
+5. **Verify:** `npm run db:studio` or `psql` to confirm tables, constraints, indexes.
+
+### D. Deployment Steps (Non-Sleeping Hosting — Railway/Fly.io)
+
+1. **Create Railway/Fly.io project** and attach a managed PostgreSQL database.
+2. **Set environment variables** in the dashboard:
+   - `DATABASE_URL` (from managed Postgres)
+   - `JWT_SECRET` (random 32+ byte string)
+   - `SEED_ADMIN_PASSWORD` (strong password for seed admin)
+   - `LLM_BASE_URL` (e.g., `https://api.groq.com/openai/v1` or `https://api.openai.com/v1`)
+   - `LLM_API_KEY` (provider API key)
+   - `LLM_MODEL` (e.g., `llama-3.3-70b-versatile` or `gpt-4o-mini`)
+   - `NODE_ENV=production`
+   - `PORT` (provided by host)
+3. **Configure `package.json` scripts** for build & start:
+   - `build`: `tsc` (or `next build` for web) — **no migrate here**
+   - `migrate`: `drizzle-kit migrate` (run manually or in CI release step)
+   - `start`: `node server/dist/index.js` (Express + ws server)
+4. **Add `Dockerfile`** (multi-stage: build TS → copy dist → `CMD node server/dist/index.js`) for Fly.io, or use Railway's native Node build.
+5. **Deploy:** push to GitHub → connect repo in Railway/Fly.io → auto-deploy on merge to `main`.
+6. **Verify live link:** `GET /api/health` returns `{ "status": "ok" }`; WebSocket connects at `/ws?matchId=demo`.
+
+---
+
+## LLM Provider & Commentary Budget
+
+### Provider Interface & Fallback (Decision)
+- **Decision:** Put the LLM provider behind a provider-agnostic interface (`LLMProvider`) with a single method `generate(prompt: string): Promise<string>`. Configuration is **only** via environment variables: `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`. The implementation uses an **OpenAI-compatible client** so any provider supporting the OpenAI chat completions API can be swapped by changing those three env vars — nothing outside the provider adapter may know which provider answered. **Every call has a timeout**; any failure, timeout, or missing key falls back to the **template commentary** (for balls) and the **keyword filter** (for moderation). The model and provider are not decided yet; they are purely configuration.
+- **Reason:** Zero lock-in; guaranteed commentary/moderation availability; secrets stay in env; Phase 7 will implement the adapter, not the provider choice.
+
+### Commentary Call Budget
+- **Decision:** ~19,000 balls per day (demo match: 1 ball / 3s = 28,800 balls/day theoretical; ~66% active = ~19,000). Balls must stay at **at least one per 3 seconds**. If provider limits are too low, we will **batch commentary for routine balls** (e.g., dots/singles) or **skip commentary on a subset** rather than slowing the ball interval.
+- **Reason:** Keeps the live match tempo; stays within provider limits via batching/skipping, not slower balls.
+
+---
+
+## Open Decisions & Recommendations
+
+### 1. LLM Provider
+- **Recommendation:** Evaluate OpenAI-compatible providers (Groq, OpenAI, Gemini via OpenAI-compat, Together, etc.) in Phase 7. The adapter uses `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`.
+- **Status:** Not decided — purely configuration. Template fallback on any failure.
+
+### 2. Moderation Fallback When LLM is Down
+- **Decision (from Section 8):** Rate limit → LLM (2s timeout) → keyword filter (block on match, allow otherwise). Commentary uses template fallback.
+- **Recommendation:** Implement keyword list from a maintained open-source profanity dataset; log every fallback for review.
+
+### 3. Hosting Provider
+- **Recommendation:** **Railway** (simpler Node + Postgres managed, WebSocket-friendly, no sleep on paid plan) or **Fly.io** (global, Docker-native, persistent volumes).
+- **Reason:** Both keep the process alive 24/7; required for live-link evaluation.
+
+---
+
+## .env.example (Phase 1)
+
+```bash
+# Database
+DATABASE_URL=postgresql://user:pass@localhost:5432/krikbuzz
+
+# Auth
+JWT_SECRET=your-32-char-min-random-secret-here
+SEED_ADMIN_PASSWORD=strong-admin-password-here
+
+# LLM (Phase 7 — set placeholder now)
+LLM_BASE_URL=https://api.example.com/v1
+LLM_API_KEY=sk-placeholder
+LLM_MODEL=model-name
+
+# App
+NODE_ENV=development
+PORT=3000
+```
