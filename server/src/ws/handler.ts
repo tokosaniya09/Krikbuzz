@@ -1,7 +1,7 @@
 import { WebSocketServer, WebSocket } from 'ws';
 import { IncomingMessage } from 'http';
 import { parse } from 'url';
-import { db, schema } from '../db';
+import { db, schema } from '../db/index.js';
 import { eq, and, sql } from 'drizzle-orm';
 import { WSMessage, WSBall, Scoreboard, Ball } from '@krikbuzz/shared';
 

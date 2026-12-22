@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { pool } from './index';
+import { pool } from './index.js';
 import { randomUUID } from 'crypto';
 
 describe('Database schema constraints', () => {

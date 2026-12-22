@@ -1,9 +1,9 @@
 import { Router, Response } from 'express';
-import { db, schema } from '../db';
+import { db, schema } from '../db/index.js';
 import { eq, desc, and, sql, inArray } from 'drizzle-orm';
 import { MatchListResponse, BallsResponse, LeaderboardResponse, LeaderboardEntry, Ball, ErrorResponse, Scoreboard } from '@krikbuzz/shared';
-import { AuthenticatedRequest } from '../middleware/auth';
-import { authMiddleware } from '../middleware/auth';
+import { AuthenticatedRequest } from '../middleware/auth.js';
+import { authMiddleware } from '../middleware/auth.js';
 
 const router = Router();
 

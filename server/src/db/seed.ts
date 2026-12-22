@@ -1,7 +1,7 @@
-import { db, schema } from './index';
+import { db, schema } from './index.js';
 import { eq } from 'drizzle-orm';
 import bcrypt from 'bcryptjs';
-import { env } from '../utils/env';
+import { env } from '../utils/env.js';
 import { randomUUID } from 'crypto';
 
 async function seed() {

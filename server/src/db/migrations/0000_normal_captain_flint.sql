@@ -114,7 +114,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS "balls_match_seq_unique" ON "balls" ("match_id
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "balls_match_cycle_innings_over_ball_idx" ON "balls" ("match_id","cycle","innings","over","ball_in_over");
 --> statement-breakpoint
-CREATE UNIQUE INDEX IF NOT EXISTS "chat_messages_match_created_idx" ON "chat_messages" ("match_id","created_at");
+CREATE INDEX IF NOT EXISTS "chat_messages_match_created_idx" ON "chat_messages" ("match_id","created_at");
 --> statement-breakpoint
 CREATE UNIQUE INDEX IF NOT EXISTS "over_results_match_cycle_innings_over_unique" ON "over_results" ("match_id","cycle","innings","over");
 --> statement-breakpoint

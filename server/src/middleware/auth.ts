@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
-import { env } from '../utils/env';
+import { env } from '../utils/env.js';
 import { Role, User } from '@krikbuzz/shared';
 
 export interface AuthenticatedRequest extends Request {

@@ -1,7 +1,7 @@
 import { drizzle } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
-import * as schema from './schema';
-import { env } from '../utils/env';
+import * as schema from './schema.js';
+import { env } from '../utils/env.js';
 
 const { Pool } = pg;
 

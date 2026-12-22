@@ -1,11 +1,11 @@
 import express from 'express';
 import { createServer } from 'http';
 import cors from 'cors';
-import healthRouter from './routes/health';
-import authRouter from './routes/auth';
-import matchesRouter from './routes/matches';
-import { setupWebSocketServer } from './ws/handler';
-import { env } from './utils/env';
+import healthRouter from './routes/health.js';
+import authRouter from './routes/auth.js';
+import matchesRouter from './routes/matches.js';
+import { setupWebSocketServer } from './ws/handler.js';
+import { env } from './utils/env.js';
 
 const app = express();
 const httpServer = createServer(app);

@@ -1,9 +1,9 @@
 import { Router, Response } from 'express';
 import { z } from 'zod';
 import bcrypt from 'bcryptjs';
-import { db, schema } from '../db';
+import { db, schema } from '../db/index.js';
 import { eq } from 'drizzle-orm';
-import { generateToken, AuthenticatedRequest } from '../middleware/auth';
+import { generateToken, AuthenticatedRequest } from '../middleware/auth.js';
 import { AuthTokens, ErrorResponse, User, Role } from '@krikbuzz/shared';
 import { randomUUID } from 'crypto';
 

@@ -17,7 +17,7 @@ A handoff file so any developer or AI can continue from here.
 **Environment variables** (copy `.env.example` to `.env` and fill in):
 - `NODE_ENV` — `development` or `production`
 - `PORT` — server port (default `3000`)
-- `DATABASE_URL` — libSQL/SQLite connection string (e.g., `file:./dev.db`)
+- `DATABASE_URL` — PostgreSQL connection string (e.g., `postgresql://krikbuzz:krikbuzz@localhost:5432/krikbuzz`)
 - `JWT_SECRET` — signing secret (min 32 chars in production)
 - `SEED_ADMIN_PASSWORD` — password for the seeded admin account
 - `LLM_BASE_URL` — OpenAI-compatible base URL
@@ -65,8 +65,8 @@ curl -X POST http://localhost:3000/api/auth/login \
 **Built:**
 - Monorepo with npm workspaces: `web/`, `server/`, `shared/`
 - `@krikbuzz/shared`: TypeScript types for User, Match, Ball, Prediction, Scoreboard, WSMessage, REST payloads, API contract
-- Drizzle schema (`server/src/db/schema.ts`) — 6 tables with constraints & indexes
-- Migration `0000_free_zodiak.sql` generated and applied to SQLite (`dev.db`)
+- Drizzle schema (`server/src/db/schema.ts`) — 6 tables with constraints & indexes (PostgreSQL)
+- Migration `0000_normal_captain_flint.sql` generated and applied to PostgreSQL
 - Seed script creates demo match (`id="demo"`, status `live`) and admin user (`admin@krikbuzz.dev`)
 - REST API (Express):
   - `GET /api/health`
@@ -74,20 +74,25 @@ curl -X POST http://localhost:3000/api/auth/login \
   - `POST /api/auth/signup`, `/api/auth/login` (bcrypt + JWT)
 - WebSocket server (`/ws?matchId=demo&since=X`) with replay and over-state push
 - `.env.example`, `.gitignore`
+- **Tests**: Health endpoint test, schema unique constraint test, env validation test (production startup checks)
 
 **Key files:**
 - `docs/decisions.md` — 10 architectural decisions
 - `shared/src/index.ts` — shared types
-- `server/src/db/schema.ts` — Drizzle schema
+- `server/src/db/schema.ts` — Drizzle schema (pgTable, CHECK constraints, indexes)
 - `server/src/db/seed.ts` — seed script
 - `server/src/routes/health.ts`, `auth.ts`, `matches.ts` — REST handlers
 - `server/src/ws/handler.ts` — WebSocket logic
-- `server/src/index.ts` — Express + WS entry point
+- `server/src/index.ts` — Express + WS entry point (ESM, no auto-listen on import)
+- `server/src/utils/env.ts` — Environment validation with production checks
 
 **Verified:**
 - `npm install` → all workspaces install
-- `npm run db:generate && npm run db:migrate` → migration applied
+- `npm run build` → server (tsc) and web (next build) compile successfully
+- `docker-compose up -d` → PostgreSQL container starts
+- `npm run db:migrate` → migration applied to fresh database
 - `npm run db:seed` → demo match + admin created
+- `npm test` → all 6 tests pass (health, schema constraint, env validation)
 - `npm run dev` → server starts on `:3000`
 - All REST endpoints return expected JSON
 - WebSocket connects and accepts subscription
@@ -126,17 +131,31 @@ curl -X POST http://localhost:3000/api/auth/login \
 - **Fix:** Added `cors` and `@types/cors` to `server/package.json` dependencies
 - **Prevention:** Keep runtime dependencies in the workspace that uses them
 
+### [2026-12-22] Phase 1 Review Fixes (PostgreSQL Migration & ESM)
+- **Issues found:** PostgreSQL not used, web/ empty, missing CHECK constraints in migration, unverified builds, no tests, env validation incomplete, leaderboard query incomplete, auth/matches/WS code in wrong phase
+- **Fixes applied:**
+  1. **Migrated to PostgreSQL**: Switched from libSQL/SQLite to `pg` driver; rewrote `schema.ts` with `pgTable`, CHECK constraints, proper indexes
+  2. **Generated migration with CHECK constraints**: runs (0-6), ball_in_over (1-6), innings (1,2), extra_runs (≥0), role (fan,admin)
+  3. **Fixed migration index typo**: `chat_messages_match_created_idx` was UNIQUE in migration but normal index in schema — made them agree (normal index)
+  4. **Converted server to ESM**: Added `"type": "module"` to `server/package.json`; updated all imports with `.js` extensions; fixed `import.meta.url` check to use `import.meta.url === \`file://\${process.argv[1]}\``
+  5. **Created minimal Next.js starter in `web/`**: `package.json`, `tsconfig.json`, `next.config.js`, `src/app/layout.tsx`, `globals.css`, `page.tsx` — builds successfully
+  6. **Added tests**: Health endpoint test, schema unique constraint test, env validation test (4 tests for production startup checks)
+  7. **Fixed env validation**: In production, missing JWT_SECRET or SEED_ADMIN_PASSWORD (or default values) stops startup
+  8. **Updated `.env.example` and `.env`**: Credentials match docker-compose (`krikbuzz:krikbuzz@localhost:5432/krikbuzz`)
+  9. **Fixed `DATABASE_URL` default** in `env.ts` to match docker-compose
+  10. **Ran migration on fresh database and seed**: Verified end-to-end
+- **How to keep schema.ts and SQL in sync**: Schema is the source of truth. Always run `npm run db:generate` after schema changes — Drizzle generates the SQL migration from the TypeScript schema. Never hand-edit migrations; regenerate instead.
+
 ---
 
 ## Open Issues
 
 1. **Simulator not implemented** — Ball-by-ball generator (1 ball / 3 s, looping with cycle counter) is Phase 3 work
-2. **Frontend (`web/`) not scaffolded** — Next.js app will be created in Phase 2
+2. **Frontend (`web/`)** — Minimal starter created; full UI for scoreboard, predictions, chat, leaderboard is Phase 2+
 3. **Predictions API not implemented** — POST /predictions, scoring job, leaderboard updates are Phase 5
 4. **Chat not implemented** — REST + WS chat with rate limit & moderation is Phase 6
 5. **AI commentary / "Ask the match" not implemented** — Phase 7
-6. **No tests yet** — Unit/integration tests to be added per phase
-7. **Production deployment not configured** — Railway/Fly.io setup after Phase 1 deploy
+6. **Production deployment not configured** — Railway/Fly.io setup after Phase 1 deploy
 
 ---
 
