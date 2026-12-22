@@ -16,13 +16,13 @@
   },
   "dependencies": {
     "@krikbuzz/shared": "*",
-    "@libsql/client": "^0.6.0",
     "@types/cors": "^2.8.19",
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.6",
     "drizzle-orm": "^0.30.10",
     "express": "^4.19.2",
     "jsonwebtoken": "^9.0.2",
+    "pg": "^8.11.5",
     "ws": "^8.17.0",
     "zod": "^3.23.8"
   },
@@ -31,6 +31,7 @@
     "@types/express": "^4.17.21",
     "@types/jsonwebtoken": "^9.0.6",
     "@types/node": "^20.12.12",
+    "@types/pg": "^8.11.2",
     "@types/ws": "^8.5.10",
     "drizzle-kit": "^0.21.1",
     "tsx": "^4.11.0",

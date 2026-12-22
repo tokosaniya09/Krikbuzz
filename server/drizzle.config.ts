@@ -4,7 +4,7 @@ import { env } from './src/utils/env';
 export default defineConfig({
   schema: './src/db/schema.ts',
   out: './src/db/migrations',
-  dialect: 'sqlite',
+  dialect: 'postgresql',
   dbCredentials: {
     url: env.DATABASE_URL,
   },
