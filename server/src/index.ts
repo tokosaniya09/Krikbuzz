@@ -39,10 +39,12 @@ app.use((err: Error, _req: express.Request, res: express.Response, _next: expres
 // Setup WebSocket
 setupWebSocketServer(httpServer);
 
-// Start server
-httpServer.listen(env.PORT, () => {
-  console.log(`🚀 Server running on http://localhost:${env.PORT}`);
-  console.log(`🔌 WebSocket available at ws://localhost:${env.PORT}/ws`);
-});
+// Start server only when run directly (not imported for tests)
+if (import.meta.url === `file://${process.argv[1]}`) {
+  httpServer.listen(env.PORT, () => {
+    console.log(`🚀 Server running on http://localhost:${env.PORT}`);
+    console.log(`🔌 WebSocket available at ws://localhost:${env.PORT}/ws`);
+  });
+}
 
 export { app, httpServer };

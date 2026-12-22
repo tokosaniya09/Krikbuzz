@@ -58,8 +58,8 @@ export const balls = pgTable('balls', {
   ),
   // Check constraints
   runsCheck: check('balls_runs_check', sql`${table.runs} >= 0 AND ${table.runs} <= 6`),
-  ballInOverCheck: check('balls_ball_in_over_check', sql`${table.ball_in_over} >= 1 AND ${table.ball_in_over} <= 6`),
-  extraRunsCheck: check('balls_extra_runs_check', sql`${table.extra_runs} >= 0`),
+  ballInOverCheck: check('balls_ball_in_over_check', sql`${table.ballInOver} >= 1 AND ${table.ballInOver} <= 6`),
+  extraRunsCheck: check('balls_extra_runs_check', sql`${table.extraRuns} >= 0`),
   inningsCheck: check('balls_innings_check', sql`${table.innings} IN (1, 2)`),
 }));
 

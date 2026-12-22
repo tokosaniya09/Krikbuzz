@@ -1,6 +1,6 @@
 import { Router, Response } from 'express';
 import { db, schema } from '../db';
-import { eq, desc, and, sql } from 'drizzle-orm';
+import { eq, desc, and, sql, inArray } from 'drizzle-orm';
 import { MatchListResponse, BallsResponse, LeaderboardResponse, LeaderboardEntry, Ball, ErrorResponse, Scoreboard } from '@krikbuzz/shared';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { authMiddleware } from '../middleware/auth';
@@ -155,7 +155,7 @@ router.get('/:id/leaderboard', async (req, res: Response<LeaderboardResponse | E
   // Get user names
   const userIds = Array.from(userPoints.keys());
   if (userIds.length > 0) {
-    const users = await db.select().from(schema.users).where(sql`${schema.users.id} IN (${userIds.map(() => '?').join(',')})`, ...userIds);
+    const users = await db.select().from(schema.users).where(inArray(schema.users.id, userIds));
     for (const u of users) {
       const entry = userPoints.get(u.id);
       if (entry) entry.name = u.name;

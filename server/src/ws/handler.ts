@@ -216,7 +216,7 @@ export function broadcastOverStart(matchId: string, cycle: number, innings: 1 | 
   broadcastToMatch(matchId, msg);
 }
 
-export function broadcastOverEnd(matchId: string, cycle: number, innings: 1 | 2, over: number, actualBucket: string, runs: number) {
+export function broadcastOverEnd(matchId: string, cycle: number, innings: 1 | 2, over: number, actualBucket: '0-5' | '6-10' | '11+', runs: number) {
   const msg = { type: 'over_end', cycle, innings, over, actualBucket, runs } as const;
   broadcastToMatch(matchId, msg);
 }
