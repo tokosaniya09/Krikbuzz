@@ -139,6 +139,14 @@ Client → Server on connect: query params `matchId=<id>&since=<seq>` (optional 
 
 ---
 
+## 11. JWT Token Includes Role (Phase 2 Auth)
+
+- **Decision:** The JWT token payload includes `role` (`fan` | `admin`) and `createdAt` (ISO string). Token expiry is **7 days**. The `createdAt` in the payload is an ISO string; the database returns a `Date` object which is converted for the response. This allows the server to validate role on every request without a DB lookup, while still enabling revocation by changing `JWT_SECRET` or adding a blocklist later.
+- **Reason:** Stateless auth for horizontal scaling; role in token avoids a users-table join on every protected request. 7-day expiry balances UX (stay logged in) with security (bounded exposure if token leaks). `createdAt` as ISO string in token is portable and self-describing.
+- **Note:** The walkthrough mentioned `createdAt` as a field — it is included in the token payload as an ISO string. The database stores it as `created_at` (timestamp) and returns a `Date` object in query results; the auth middleware converts it to ISO for the token.
+
+---
+
 ## Open Decisions & Recommendations
 
 ### 1. LLM Provider

@@ -1,37 +1,74 @@
-import { Router, Response } from 'express';
+import { Router, Response, Request } from 'express';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import bcrypt from 'bcryptjs';
 import { db, schema } from '../db/index.js';
 import { eq } from 'drizzle-orm';
 import { generateToken, AuthenticatedRequest, requireAdmin } from '../middleware/auth.js';
-import { AuthTokens, ErrorResponse, User, Role } from '@krikbuzz/shared';
+import { AuthTokens, ErrorResponse, User } from '@krikbuzz/shared';
 import { randomUUID } from 'crypto';
 
 const router = Router();
 
-const authLimiter = process.env.NODE_ENV === 'test'
-  ? (req: any, res: any, next: any) => next()
+// Trust proxy for rate limiting behind reverse proxy (e.g., Railway, Fly.io)
+// Note: express-rate-limit reads req.ip automatically when trust proxy is set on app
+
+// ---- Rate limiters ----
+
+// Signup: generous, configurable via env
+const SIGNUP_MAX = parseInt(process.env.SIGNUP_RATE_LIMIT_MAX || '30', 10);
+const SIGNUP_WINDOW_MS = parseInt(process.env.SIGNUP_RATE_LIMIT_WINDOW_MS || String(15 * 60 * 1000), 10);
+
+const signupLimiter = process.env.NODE_ENV === 'test'
+  ? (_req: Request, _res: Response, next: () => void) => next()
   : rateLimit({
-      windowMs: 15 * 60 * 1000,
-      max: 5,
-      message: { error: { code: 'RATE_LIMITED', message: 'Too many attempts, try again later' } },
+      windowMs: SIGNUP_WINDOW_MS,
+      max: SIGNUP_MAX,
+      message: { error: { code: 'RATE_LIMITED', message: 'Too many signup attempts, try again later' } },
       standardHeaders: true,
       legacyHeaders: false,
+      keyGenerator: (req) => req.ip || 'unknown',
     });
 
+// Login: failed attempts only, keyed by IP+email, 10 per 15 min
+const loginLimiter = process.env.NODE_ENV === 'test'
+  ? (_req: Request, _res: Response, next: () => void) => next()
+  : rateLimit({
+      windowMs: 15 * 60 * 1000,
+      max: 10,
+      message: { error: { code: 'RATE_LIMITED', message: 'Too many login attempts, try again later' } },
+      standardHeaders: true,
+      legacyHeaders: false,
+      skipSuccessfulRequests: true,
+      keyGenerator: (req) => `${req.ip || 'unknown'}:${(req.body?.email || '').toLowerCase()}`,
+    });
+
+// ---- Validation schemas ----
+
+const emailSchema = z.string().trim().toLowerCase().email();
+
 const signupSchema = z.object({
-  email: z.string().email(),
-  password: z.string().min(8),
+  email: emailSchema,
+  password: z.string().min(8).max(72), // bcrypt truncates at 72 bytes
   name: z.string().min(1).max(100),
 });
 
 const loginSchema = z.object({
-  email: z.string().email(),
-  password: z.string(),
+  email: emailSchema,
+  password: z.string().min(1),
 });
 
-router.post('/signup', authLimiter, async (req, res: Response<AuthTokens | ErrorResponse>) => {
+// ---- Helpers ----
+
+interface TokenPayload {
+  id: string;
+  email: string;
+  name: string;
+  role: 'fan' | 'admin';
+  createdAt: string; // ISO string in token
+}
+
+async function handleSignup(req: Request, res: Response<AuthTokens | ErrorResponse>) {
   const parse = signupSchema.safeParse(req.body);
   if (!parse.success) {
     return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: parse.error.errors[0].message } });
@@ -39,32 +76,48 @@ router.post('/signup', authLimiter, async (req, res: Response<AuthTokens | Error
 
   const { email, password, name } = parse.data;
 
-  const existing = await db.select().from(schema.users).where(eq(schema.users.email, email)).limit(1);
-  if (existing.length > 0) {
-    return res.status(409).json({ error: { code: 'EMAIL_EXISTS', message: 'Email already registered' } });
-  }
-
   const passwordHash = await bcrypt.hash(password, 12);
-  const [user] = await db.insert(schema.users).values({
-    id: randomUUID(),
-    email,
-    passwordHash,
-    name,
-    role: 'fan',
-  }).returning();
 
-  const token = generateToken({
-    id: user.id,
-    email: user.email,
-    name: user.name,
-    role: user.role,
-    createdAt: user.createdAt,
-  });
+  try {
+    const [user] = await db.insert(schema.users).values({
+      id: randomUUID(),
+      email, // Already normalized by schema
+      passwordHash,
+      name,
+      role: 'fan',
+    }).returning();
 
-  res.status(201).json({ token, user: { id: user.id, email: user.email, name: user.name, role: user.role, createdAt: user.createdAt } });
-});
+    const tokenPayload: TokenPayload = {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      role: user.role,
+      createdAt: user.createdAt.toISOString(),
+    };
 
-router.post('/login', authLimiter, async (req, res: Response<AuthTokens | ErrorResponse>) => {
+    const token = generateToken(tokenPayload);
+
+    return res.status(201).json({
+      token,
+      user: {
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        role: user.role,
+        createdAt: user.createdAt,
+      },
+    });
+  } catch (err: unknown) {
+    // Unique constraint violation (race condition) - PostgreSQL error code 23505
+    const pgErr = err as { code?: string };
+    if (pgErr.code === '23505') {
+      return res.status(409).json({ error: { code: 'EMAIL_EXISTS', message: 'Email already registered' } });
+    }
+    throw err;
+  }
+}
+
+async function handleLogin(req: Request, res: Response<AuthTokens | ErrorResponse>) {
   const parse = loginSchema.safeParse(req.body);
   if (!parse.success) {
     return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: parse.error.errors[0].message } });
@@ -82,15 +135,46 @@ router.post('/login', authLimiter, async (req, res: Response<AuthTokens | ErrorR
     return res.status(401).json({ error: { code: 'INVALID_CREDENTIALS', message: 'Invalid email or password' } });
   }
 
-  const token = generateToken({
+  const tokenPayload: TokenPayload = {
     id: user.id,
     email: user.email,
     name: user.name,
     role: user.role,
-    createdAt: user.createdAt,
-  });
+    createdAt: user.createdAt.toISOString(),
+  };
 
-  res.json({ token, user: { id: user.id, email: user.email, name: user.name, role: user.role, createdAt: user.createdAt } });
+  const token = generateToken(tokenPayload);
+
+  return res.json({
+    token,
+    user: {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      role: user.role,
+      createdAt: user.createdAt,
+    },
+  });
+}
+
+// ---- Routes ----
+
+router.post('/signup', signupLimiter, async (req, res) => {
+  try {
+    await handleSignup(req, res);
+  } catch (err) {
+    console.error('Signup error:', err);
+    res.status(500).json({ error: { code: 'INTERNAL_ERROR', message: 'Signup failed' } });
+  }
+});
+
+router.post('/login', loginLimiter, async (req, res) => {
+  try {
+    await handleLogin(req, res);
+  } catch (err) {
+    console.error('Login error:', err);
+    res.status(500).json({ error: { code: 'INTERNAL_ERROR', message: 'Login failed' } });
+  }
 });
 
 // Test-only route to verify requireAdmin middleware works

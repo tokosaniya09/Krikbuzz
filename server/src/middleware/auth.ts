@@ -1,10 +1,19 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { env } from '../utils/env.js';
-import { Role, User } from '@krikbuzz/shared';
+import { User } from '@krikbuzz/shared';
+
+// Token payload stored in JWT (createdAt is ISO string in token)
+interface TokenPayload {
+  id: string;
+  email: string;
+  name: string;
+  role: 'fan' | 'admin';
+  createdAt: string;
+}
 
 export interface AuthenticatedRequest extends Request {
-  user?: User;
+  user?: TokenPayload;
 }
 
 export function authMiddleware(req: AuthenticatedRequest, res: Response, next: NextFunction) {
@@ -15,7 +24,7 @@ export function authMiddleware(req: AuthenticatedRequest, res: Response, next: N
 
   const token = authHeader.slice(7);
   try {
-    const decoded = jwt.verify(token, env.JWT_SECRET) as User;
+    const decoded = jwt.verify(token, env.JWT_SECRET) as TokenPayload;
     req.user = decoded;
     next();
   } catch {
@@ -33,17 +42,17 @@ export function requireAdmin(req: AuthenticatedRequest, res: Response, next: Nex
   next();
 }
 
-export function generateToken(user: User): string {
+export function generateToken(payload: TokenPayload): string {
   return jwt.sign(
-    { id: user.id, email: user.email, name: user.name, role: user.role },
+    { id: payload.id, email: payload.email, name: payload.name, role: payload.role, createdAt: payload.createdAt },
     env.JWT_SECRET,
-    { expiresIn: '7d' }
+    { expiresIn: '7d' as any }
   );
 }
 
-export function verifyToken(token: string): User | null {
+export function verifyToken(token: string): TokenPayload | null {
   try {
-    return jwt.verify(token, env.JWT_SECRET) as User;
+    return jwt.verify(token, env.JWT_SECRET) as TokenPayload;
   } catch {
     return null;
   }

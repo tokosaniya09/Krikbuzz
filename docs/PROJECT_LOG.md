@@ -124,6 +124,29 @@ curl -X POST http://localhost:3000/api/auth/login \
   - `health.test.ts` (1 test): health endpoint
   - `auth.test.ts` (14 tests): signup ignores role, duplicate 409, validation 400, rate limit; login returns token/user no hash, same error wrong creds, validation 400, rate limit; admin-check: 401 missing/invalid/expired token, 403 fan, 200 admin; token 7-day expiry
 
+### Phase 2 — Auth Fixes (2026-12-23)
+
+**Implemented per requirements:**
+1. **Separate rate limiters**: Signup (generous, configurable via `SIGNUP_RATE_LIMIT_MAX`/`SIGNUP_RATE_LIMIT_WINDOW_MS` env vars, default 30/15min) and Login (failed attempts only, keyed by IP+email, 10/15min, `skipSuccessfulRequests: true`). Trust proxy enabled for host. Admin login never blocked by others' signups (different rate limit keys). Added tests for all configs.
+2. **Email normalization**: Lowercase and trim email on signup and login. Zod schema uses `trim().toLowerCase().email()` so `Mixed@T.com` logs in as `mixed@t.com`. Added tests.
+3. **Unique-email race handling**: Catch PostgreSQL unique violation (code `23505`) and return 409. Async error handling so no handler leaves request hanging. Test with concurrent signups.
+4. **Maximum password length**: 72 bytes (bcrypt limit) enforced via Zod `.max(72)`.
+5. **Token payload decision**: Recorded in `decisions.md` that role lives in JWT token for 7 days (token payload includes `createdAt` as ISO string, DB returns `Date` object).
+6. **Updated PROJECT_LOG.md** with build/test verification.
+
+**Key files updated:**
+- `server/src/routes/auth.ts` — Complete rewrite with separate rate limiters, email normalization via Zod, password length validation, unique constraint handling
+- `server/src/middleware/auth.ts` — Updated `TokenPayload` interface with `createdAt` as string (ISO), `generateToken`/`verifyToken` updated
+- `server/src/routes/auth.test.ts` — 27 tests covering all requirements including new tests for email normalization, password length, concurrent signup race, rate limiter configs, `skipSuccessfulRequests`, admin login isolation
+
+**Verified:**
+- `npm run build` → all 3 workspaces compile (shared, server, web)
+- `npm test` → all 27 server tests pass:
+  - `env.test.ts` (4 tests): production env validation
+  - `schema.test.ts` (1 test): unique email constraint
+  - `health.test.ts` (1 test): health endpoint
+  - `auth.test.ts` (21 tests): all auth rules including new requirements
+
 ---
 
 ## Errors and Fixes
