@@ -14,6 +14,7 @@ Requirements live in PROBLEM.md (in the project root). Read it before proposing 
 ## How we work
 
 - One phase at a time. Every feature must reach an acceptable standard before we improve any of them.
+- **ASK BEFORE ANY ACTION** — Do not write code, create files, run commands, commit, or make decisions without explicit user approval. If there is ambiguity, ask.
 - Before coding, give a short plan and wait for the user's approval.
 - Explain trade-offs when there is a real choice.
 - Keep changes small enough for the user to review.
