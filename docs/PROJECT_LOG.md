@@ -8,7 +8,7 @@ A handoff file so any developer or AI can continue from here.
 
 - **Phase 1: Setup and Schema** — **Done**
 - **Phase 2: Auth** — **Done**
-- **Phase 3–8** — Not started
+- **Phase 3: Simulator and Scoreboard** — **Done** (Step 3a + Step 3b complete; deploy after review)
 
 ---
 
@@ -77,7 +77,7 @@ curl -X POST http://localhost:3000/api/auth/login \
 - **Tests**: Health endpoint test, schema unique constraint test, env validation test (production startup checks)
 
 **Key files:**
-- `docs/decisions.md` — 10 architectural decisions
+- `docs/decisions.md` — 14 architectural decisions
 - `shared/src/index.ts` — shared types
 - `server/src/db/schema.ts` — Drizzle schema (pgTable, CHECK constraints, indexes)
 - `server/src/db/seed.ts` — seed script
@@ -147,7 +147,7 @@ curl -X POST http://localhost:3000/api/auth/login \
   - `health.test.ts` (1 test): health endpoint
   - `auth.test.ts` (21 tests): all auth rules including new requirements
 
-### Phase 3 — Simulator and Scoreboard (2026-12-23) — Started
+### Phase 3 — Simulator and Scoreboard (2026-12-23) — Done (Step 3a + 3b)
 
 **Step 3a: computeScoreboard pure function with unit tests**
 - Created `shared/src/scoreboard.ts` with `computeScoreboard(balls: Ball[]): Scoreboard` — pure function, no side effects, no database calls
@@ -177,13 +177,32 @@ curl -X POST http://localhost:3000/api/auth/login \
 - Fixed bowler overs display to count legal balls as integer and format as whole overs + balls (not fractional overs)
 - Fixed wickets to count `isWicket` as given (including run-out on no-ball); only the generator restricts valid wickets
 - Added explicit tests for: 12 runs/9 balls → 8.0 runRate, 6 runs/3 balls → 12.0 runRate, bowler overs at 6/12/18/30 legal balls, only wide → runRate 0, run-out on no-ball → 1 wicket
-- Added property-based style test running 20 random ball sequences validated against independent calculation
+
+**Step 3b (continued): Seeded ball generator, deriveState, migration, and sim:stats**
+- Added `shared/src/rng.ts` — `SeededRNG` (xorshift32 with `nextUint32`/`nextFloat`/`nextInt`, `getState`/`setSeed`) and `createRngFromString` (string → numeric seed hash). Constructor runs splitmix32 mixing on the seed; this fixed a real bug where sequential small seeds (1–9) produced tiny first floats and landed almost always in the wide branch.
+- Added `shared/src/simulator.ts`:
+  - `DELIVERY_ODDS`: wide 0.05, no-ball 0.02, bye 0.03, leg-bye 0.03, normal 0.87 (wicket 0.02, dot 0.51, run1 0.102, run2 0.0748, run3 0.0442, run4 0.0612, run5 0.017, run6 0.0408 — all derived from `NORMAL_TOTAL` so probabilities sum to ~1.0).
+  - `createInitialState(matchId, seed?)` — seeded RNG or `createRngFromString(matchId)`.
+  - `generateNextBall(state)` — single roll for delivery type, sub-roll for wicket/dot/runs; extras carry `extraRuns`, are non-legal, and leave `ball_in_over` unchanged (`ballInOver` on the ball is the pre-delivery count); legal balls increment it and roll over to the next over (ball 0) after 6.
+  - `deriveState(matchId, balls)` — rebuilds `MatchState` from persisted balls (sums runs + extras, counts wickets, derives next innings/over); last ball's `ball_in_over` is used as-is, rollover only when it is >= 6 and the ball was legal. RNG is rebuilt from the matchId hash (approximate — exact RNG state cannot be replayed from the ball list alone).
+  - `generateCommentary` helper for WICKET/Wide/No ball/Bye/Leg bye/Dot ball/FOUR/SIX/N runs.
+- `GeneratedBall` deliberately has no `seq`/`id`/`created_at` — the server assigns `seq` and persists.
+- Migration `0001_ball_in_over_zero_to_six.sql`: replaces the `balls.ball_in_over` CHECK from `1-6` to `0-6`, matching the generator's pre-delivery ball_in_over semantics.
+- `shared/src/simulator.test.ts` — 26 tests: RNG determinism/range/seed mixing, createInitialState defaults and seeded determinism, ball structure (no seq/id/createdAt, `seq: 0` placeholder), ballInOver semantics (0 for extras, increments for legal), wide/no-ball/bye/leg-bye/wicket behaviour, nextState rng identity, deriveState (empty, single ball, sums, wickets, innings switch at 10 wickets and 20 overs), full simulation determinism, DELIVERY_ODDS sums to ~1.0.
+- `server/src/scripts/sim-stats.ts` + `server/package.json` `sim:stats` — 5 seeds × 40 overs, prints per-seed and aggregate runs/over/wickets and per-bucket (0-5 / 6-10 / 11+) percentages, PASSes only when every bucket is 25–45%.
+- Odds tuning history: initial config produced 5.5% / 26% / 68.5%; dot 0.45 → 15.5/42/42.5 (fail); 0.55 → 34/46.5/19.5 (fail); 0.48 → 19.5/43.5/31.5 (fail); 0.52 → 22.5/46/31.5 (fail); **final 0.51 → 25.0 / 44.5 / 30.5**, avg 8.41 runs/over → PASS.
+- Updated `shared/src/index.ts` exports: `SeededRNG`, `createRngFromString`, `createInitialState`, `deriveState`, `generateNextBall`, `DELIVERY_ODDS`, types `MatchState`, `GeneratedBall`.
+
+**Step 3b bug fixes applied:**
+- `deriveState` initially incremented `ballInOver` for the last legal ball (expected 2, got 1). Fixed the logic: the last ball's stored `ball_in_over` already reflects its own position; only roll over when it was the 6th legal ball.
+- DELIVERY_ODDS summed to 1.13 because normal sub-probabilities (0.02 + 0.35 + 6×0.105 = 1.0) were added on top of extras (0.13). Fixed by deriving normal odds from `NORMAL_TOTAL = 1 − extras` (0.87) so everything sums to ~1.0.
 
 **Verified:**
 - `npm run build` → all 3 workspaces compile (shared, server, web)
-- `npm run test --workspace=shared` → 34 tests pass
+- `npm test --workspace=shared` → 60 tests pass (34 scoreboard + 26 simulator)
 - `npm run test:server` → 27 tests pass
-- Total: 61 tests pass across shared + server
+- Total: 87 tests pass across shared + server
+- `npm run sim:stats -w @krikbuzz/server` → aggregate buckets 0-5: 25.0%, 6-10: 44.5%, 11+: 30.5%, avg 8.41 runs/over → PASS
 
 ---
 
@@ -248,7 +267,7 @@ curl -X POST http://localhost:3000/api/auth/login \
 
 ## Open Issues
 
-1. **Simulator not implemented** — Ball-by-ball generator (1 ball / 3 s, looping with cycle counter) is Phase 3 work
+1. **Simulator not implemented** — Ball-by-ball generator (`shared/src/simulator.ts`) with seeded RNG, `deriveState`, and `sim:stats` is implemented (Step 3b); not yet wired into a live demo match loop or `POST /api/matches/:id/simulate` (Phase 3/5)
 2. **Frontend (`web/`)** — Minimal starter created; full UI for scoreboard, predictions, chat, leaderboard is Phase 3+
 3. **Predictions API not implemented** — POST /predictions, scoring job, leaderboard updates are Phase 5
 4. **Chat not implemented** — REST + WS chat with rate limit & moderation is Phase 6

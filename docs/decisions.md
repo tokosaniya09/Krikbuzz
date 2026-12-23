@@ -170,6 +170,15 @@ Client → Server on connect: query params `matchId=<id>&since=<seq>` (optional 
   - Run rate: runs * 6 / legalBalls, rounded to 1 decimal; 0 when there are no legal balls
 - **Reason:** Single source of truth for scoreboard logic; eliminates duplication between REST and WebSocket; testable in isolation with 34 unit tests covering all cricket edge cases (wides, noballs, byes, legbyes, wickets on no-ball including run-out, mid-over innings end, run rate projection, bowler overs display, random sequence validation).
 
+## 14. Seeded Ball Generation & Simulator (Phase 3b)
+
+- **Decision:** Ball generation is seeded and deterministic. `shared/src/rng.ts` provides `SeededRNG` (xorshift32, plus `createRngFromString` for string seeds). `shared/src/simulator.ts` provides `createInitialState`, `deriveState`, and `generateNextBall`. The ball generator uses `DELIVERY_ODDS` (wide 5%, no-ball 2%, bye 3%, leg-bye 3%, normal 87%) and tuned normal-ball distribution (dot 51%, runs 1–6 ~49%) to produce T20-like scores.
+- **`generateNextBall` returns only the ball fields, not `seq`/`id`/`created_at`.** The server assigns `seq` from `max(seq) + 1` and persists the row; this keeps shared code free of DB concerns.
+- **`deriveState(matchId, balls)` rebuilds MatchState from persisted balls** (used for reconnect/replay and `sim:stats`). It is tolerant of the DB's `ball_in_over` 0–6 convention: a legal ball with `ball_in_over >= 6` moves the next state to the next over, and the next ball starts at `ball_in_over = 0` (before its first ball) rather than 1.
+- **Database migration `0001_ball_in_over_zero_to_six.sql`** replaces the `balls.ball_in_over` CHECK from `1-6` to `0-6`. This is required because the generator writes the *pre-delivery* `ball_in_over` (0 for the first ball of an over), while the scoreboard treats `ball_in_over` as the legal-ball count (1-6).
+- **Odds tuning:** The simulator script `sim:stats` runs 5 seeds × 40 overs and prints per-seed and aggregate bucket distribution. Target is every bucket (0-5, 6-10, 11+) in 25–45%. Current tuned odds produce ~25.0% / 44.5% / 30.5% (aggregate).
+- **Reason:** Deterministic simulation makes tests and debugging reproducible; `sim:stats` gives a quick way to re-tune odds after changing `DELIVERY_ODDS`; the 0–6 migration keeps the schema consistent with the new generator's state model.
+
 ---
 
 ## Open Decisions & Recommendations

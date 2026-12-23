@@ -227,6 +227,9 @@ export interface ErrorResponse {
 
 // Helper functions
 export { computeScoreboard } from './scoreboard.js';
+export { SeededRNG, createRngFromString } from './rng.js';
+export { createInitialState, deriveState, generateNextBall, DELIVERY_ODDS } from './simulator.js';
+export type { MatchState, GeneratedBall } from './simulator.js';
 
 export function getBucketFromRuns(runs: number): Bucket {
   if (runs <= 5) return '0-5';
