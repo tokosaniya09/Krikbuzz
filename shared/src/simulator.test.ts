@@ -5,6 +5,7 @@ import {
   generateNextBall,
   DELIVERY_ODDS,
   MATCH_FORMAT,
+  WICKET_TYPES,
   getBucketFromRuns,
 } from './simulator.js';
 import { SeededRNG } from './rng.js';
@@ -65,9 +66,9 @@ describe('SeededRNG', () => {
 });
 
 describe('createInitialState', () => {
-  it('creates state for cycle 0, innings 1, over 0, ballInOver 0', () => {
+  it('creates state for cycle 1, innings 1, over 0, ballInOver 0', () => {
     const state = createInitialState(MATCH_ID, 42);
-    expect(state.cycle).toBe(0);
+    expect(state.cycle).toBe(1);
     expect(state.innings).toBe(1);
     expect(state.over).toBe(0);
     expect(state.ballInOver).toBe(0);
@@ -109,7 +110,7 @@ describe('generateNextBall - structure', () => {
     const { ball } = result!;
     expect(ball.seq).toBe(0);
     expect(ball.matchId).toBe(MATCH_ID);
-    expect(ball.cycle).toBe(0);
+    expect(ball.cycle).toBe(1);
     expect(ball.innings).toBe(1);
     expect(ball.over).toBe(1); // 1-based
     expect(ball.ballInOver).toBe(1); // first legal ball
@@ -254,7 +255,7 @@ describe('generateNextBall - normal deliveries', () => {
         found = true;
         if (ball.runs === 6) sixFound = true;
         if (ball.isWicket) {
-          expect(ball.wicketType).toBe('run_out');
+          expect(WICKET_TYPES).toContain(ball.wicketType);
           wicketFound = true;
         }
       }
@@ -268,8 +269,8 @@ describe('generateNextBall - normal deliveries', () => {
     const n = DELIVERY_ODDS;
     const total =
       n.wide + n.noBall + n.bye + n.legBye +
-      n.normal.wicket + n.normal.dot + n.normal.run1 + n.normal.run2 +
-      n.normal.run3 + n.normal.run4 + n.normal.run5 + n.normal.run6;
+      n.normalWicket + n.normalDot + n.normalRun1 + n.normalRun2 +
+      n.normalRun3 + n.normalRun4 + n.normalRun5 + n.normalRun6;
     expect(total).toBeCloseTo(1.0, 5);
   });
 });
@@ -347,19 +348,19 @@ describe('generateNextBall - match flow', () => {
   it('cycle increments only after innings 2 ends', () => {
     const { balls } = runMatch(42);
     const cycles = new Set(balls.map(b => b.cycle));
-    // Should have cycle 0
-    expect(cycles.has(0)).toBe(true);
+    // Should have cycle 1
+    expect(cycles.has(1)).toBe(true);
 
-    // If cycle 1 exists, its first ball should be innings 1
-    if (cycles.has(1)) {
-      const cycle1Balls = balls.filter(b => b.cycle === 1);
-      if (cycle1Balls.length > 0) {
-        expect(cycle1Balls[0].innings).toBe(1);
+    // If cycle 2 exists, its first ball should be innings 1
+    if (cycles.has(2)) {
+      const cycle2Balls = balls.filter(b => b.cycle === 2);
+      if (cycle2Balls.length > 0) {
+        expect(cycle2Balls[0].innings).toBe(1);
       }
-      // Cycle 1 balls start after cycle 0 balls end
-      const lastCycle0Seq = Math.max(...balls.filter(b => b.cycle === 0).map(b => b.seq));
-      const firstCycle1Seq = Math.min(...cycle1Balls.map(b => b.seq));
-      expect(firstCycle1Seq).toBeGreaterThan(lastCycle0Seq);
+      // Cycle 2 balls start after cycle 1 balls end
+      const lastCycle1Seq = Math.max(...balls.filter(b => b.cycle === 1).map(b => b.seq));
+      const firstCycle2Seq = Math.min(...cycle2Balls.map(b => b.seq));
+      expect(firstCycle2Seq).toBeGreaterThan(lastCycle1Seq);
     }
   });
 
@@ -425,20 +426,24 @@ describe('generateNextBall - batting and bowling rotation', () => {
       const prev = balls[i - 1];
       const curr = balls[i];
       if (prev.isLegal && prev.extraType === 'none' && prev.ballInOver === 6) {
-        // End of over: striker changes regardless of runs
-        expect(curr.batter).not.toBe(prev.batter);
+        // At end of over the ends swap. If the last ball had odd runs the
+        // batters already crossed, so the striker is the same batter as before;
+        // otherwise the striker changes to the previous non-striker.
+        if (prev.runs % 2 === 0) {
+          expect(curr.batter).not.toBe(prev.batter);
+        }
       }
     }
   });
 
-  it('run_out dismisses striker and new batter comes in', () => {
+  it('wicket dismisses striker and new batter comes in', () => {
     let found = false;
     const { balls } = runMatch(42);
     for (let i = 1; i < balls.length; i++) {
       const prev = balls[i - 1];
       const curr = balls[i];
       if (prev.isWicket) {
-        expect(prev.wicketType).toBe('run_out');
+        expect(WICKET_TYPES).toContain(prev.wicketType);
         // Next ball batter should not be the dismissed batter
         expect(curr.batter).not.toBe(prev.batter);
         found = true;
@@ -472,6 +477,7 @@ describe('deriveState', () => {
       extraRuns: number;
       isLegal: boolean;
       isWicket: boolean;
+      bowler: string;
       wicketType?: string;
     }> = [];
     let seq = 0;
@@ -492,6 +498,7 @@ describe('deriveState', () => {
         extraRuns: ball.extraRuns,
         isLegal: ball.isLegal,
         isWicket: ball.isWicket,
+        bowler: ball.bowler,
         wicketType: ball.wicketType,
       });
       currentState = nextState;
@@ -523,6 +530,7 @@ describe('deriveState', () => {
       extraRuns: number;
       isLegal: boolean;
       isWicket: boolean;
+      bowler: string;
       wicketType?: string;
     }> = [];
     let seq = 0;
@@ -544,6 +552,7 @@ describe('deriveState', () => {
         extraRuns: ball.extraRuns,
         isLegal: ball.isLegal,
         isWicket: ball.isWicket,
+        bowler: ball.bowler,
         wicketType: ball.wicketType,
       });
       currentState = nextState;
@@ -552,7 +561,7 @@ describe('deriveState', () => {
     // Derive from innings 1 balls only
     const inn1Balls = balls.filter(b => b.innings === 1);
     const inn1Total = inn1Balls.reduce((sum, b) => sum + b.runs + b.extraRuns, 0);
-    const derived = deriveState(MATCH_ID, inn1Balls, 0, 1, null, seed);
+    const derived = deriveState(MATCH_ID, inn1Balls, 1, 1, null, seed);
     expect(derived.innings).toBe(2);
     // Innings 2 starts at 0 runs; its target is innings 1's final total + 1
     expect(derived.totalRuns).toBe(0);
@@ -597,6 +606,7 @@ describe('deriveState', () => {
           extraRuns: b.extraRuns,
           isLegal: b.isLegal,
           isWicket: b.isWicket,
+          bowler: b.bowler,
           wicketType: b.wicketType,
         })),
         currentState.cycle,
@@ -614,7 +624,7 @@ describe('deriveState', () => {
   it('deriveState filters to current cycle and innings only', () => {
     const seed = 42;
     const { balls } = runMatch(seed);
-    // Take first 10 balls from cycle 0 innings 1
+    // Take first 10 balls from cycle 1 innings 1
     const subset = balls.slice(0, 10).map(b => ({
       seq: b.seq,
       cycle: b.cycle,
@@ -626,10 +636,11 @@ describe('deriveState', () => {
       extraRuns: b.extraRuns,
       isLegal: b.isLegal,
       isWicket: b.isWicket,
+      bowler: b.bowler,
       wicketType: b.wicketType,
     }));
-    const derived = deriveState(MATCH_ID, subset, 0, 1, null, seed);
-    expect(derived.cycle).toBe(0);
+    const derived = deriveState(MATCH_ID, subset, 1, 1, null, seed);
+    expect(derived.cycle).toBe(1);
     expect(derived.innings).toBe(1);
     // derived total runs should match sum of subset runs
     const subsetRuns = subset.reduce((s, b) => s + b.runs + b.extraRuns, 0);

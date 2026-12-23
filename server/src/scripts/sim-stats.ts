@@ -10,31 +10,38 @@ const OVERS_PER_INNINGS = 10; // 10 overs per innings
 const LEGAL_BALLS_PER_OVER = 6; // 6 legal balls per over
 const MAX_WICKETS = 10; // 10 wickets per innings
 
+// Odds before tuning (the previous flat config).
+const BEFORE_ODDS = {
+  wide: 0.04,
+  noBall: 0.01,
+  bye: 0.01,
+  legBye: 0.01,
+  normalWicket: 0.08,
+  normalDot: 0.40,
+  normalRun1: 0.18,
+  normalRun2: 0.10,
+  normalRun3: 0.02,
+  normalRun4: 0.10,
+  normalRun5: 0.01,
+  normalRun6: 0.04,
+} as const;
+
 interface OverResult {
   runs: number;
   bucket: string;
-}
-
-interface InningsResult {
-  runs: number;
-  wickets: number;
-  overs: number;
-  endReason: string | null;
-  legalBalls: number;
-  wides: number;
-  noBalls: number;
-  overRuns: OverResult[];
 }
 
 interface SimStats {
   totalOvers: number;
   totalRuns: number;
   totalWickets: number;
+  totalInnings: number;
   totalLegalBalls: number;
   totalWides: number;
   totalNoBalls: number;
   avgRunsPerOver: number;
   avgRunsPerInnings: number;
+  avgWicketsPerInnings: number;
   bucketDistribution: Record<string, number>;
   bucketPercentages: Record<string, number>;
   inningsEndReasons: Record<string, number>;
@@ -42,131 +49,109 @@ interface SimStats {
   noBallShare: number;
 }
 
-function simulateInnings(
-  state: ReturnType<typeof createInitialState>,
-  innings: 1 | 2,
-  targetRuns?: number
-): InningsResult {
-  let currentState = state;
-  const overRuns: OverResult[] = [];
-  let currentOverRuns = 0;
-  let ballsInOver = 0;
-  let legalBalls = 0;
-  let wides = 0;
-  let noBalls = 0;
-  let endReason: string | null = null;
-  let complete = false;
-
-  while (!complete) {
-    const result = generateNextBall(currentState);
-    if (!result) break;
-    const { ball, nextState } = result;
-
-    if (ball.extraType === 'wide') wides++;
-    if (ball.extraType === 'noball') noBalls++;
-
-    currentOverRuns += ball.runs + ball.extraRuns;
-    if (ball.isLegal) {
-      ballsInOver++;
-      legalBalls++;
-    }
-
-    if (ballsInOver >= LEGAL_BALLS_PER_OVER) {
-      overRuns.push({
-        runs: currentOverRuns,
-        bucket: getBucketFromRuns(currentOverRuns),
-      });
-      currentOverRuns = 0;
-      ballsInOver = 0;
-    }
-
-    currentState = nextState;
-
-    if (innings === 1) {
-      if (currentState.wickets >= MAX_WICKETS || currentState.isInningsComplete) {
-        complete = true;
-        endReason = currentState.inningsEndReason ?? 'all_out';
-      } else if (legalBalls >= OVERS_PER_INNINGS * LEGAL_BALLS_PER_OVER) {
-        complete = true;
-        endReason = 'overs_complete';
-      }
-    } else {
-      if (targetRuns !== undefined && currentState.totalRuns >= targetRuns) {
-        complete = true;
-        endReason = 'target_reached';
-      } else if (currentState.wickets >= MAX_WICKETS || currentState.isInningsComplete) {
-        complete = true;
-        endReason = currentState.inningsEndReason ?? 'all_out';
-      } else if (legalBalls >= OVERS_PER_INNINGS * LEGAL_BALLS_PER_OVER) {
-        complete = true;
-        endReason = 'overs_complete';
-      }
-    }
-  }
-
-  // Flush partial over
-  if (ballsInOver > 0 || currentOverRuns > 0) {
-    overRuns.push({
-      runs: currentOverRuns,
-      bucket: getBucketFromRuns(currentOverRuns),
-    });
-  }
-
-  return {
-    runs: currentState.totalRuns,
-    wickets: currentState.wickets,
-    overs: overRuns.length,
-    endReason,
-    legalBalls,
-    wides,
-    noBalls,
-    overRuns,
-  };
-}
-
-function simulateCycle(seed: number, oversTarget: number): {
-  inn1: InningsResult;
-  inn2: InningsResult;
-  oversDone: number;
-} {
-  const state1 = createInitialState(`stats-${seed}`, seed);
-  const inn1 = simulateInnings(state1, 1);
-  const target = inn1.runs + 1;
-  const state2 = createInitialState(`stats-${seed}-innings2`, seed + 1);
-  const inn2 = simulateInnings(state2, 2, target);
-  return { inn1, inn2, oversDone: inn1.overs + inn2.overs };
-}
-
-function runSimulation(numOvers: number, seed: number): SimStats {
+/**
+ * Simulate a continuous match across innings and cycles, counting exactly
+ * `numOvers` full overs. The match state flows c1 i1 -> c1 i2 -> c2 i1 ...
+ * through the shared applyBall transition. Only completed 6-legal-ball overs
+ * are counted (partial overs at innings/cycle boundaries are discarded).
+ */
+function simulateContinuousOvers(
+  numOvers: number,
+  seed: number,
+  odds: typeof DELIVERY_ODDS
+): SimStats {
+  let state = createInitialState(`stats-${seed}`, seed);
   let oversDone = 0;
   let totalRuns = 0;
   let totalWickets = 0;
+  let totalInnings = 0;
   let totalLegalBalls = 0;
   let totalWides = 0;
   let totalNoBalls = 0;
   const allOverRuns: OverResult[] = [];
   const inningsEndReasons: Record<string, number> = {};
-  let inningsCount = 0;
+
+  let ballsInCurrentOver = 0;
+  let currentOverRuns = 0;
+  let cycleSeed = seed;
 
   while (oversDone < numOvers) {
-    const cycleSeed = seed + inningsCount * 1000;
-    const { inn1, inn2, oversDone: cycleOvers } = simulateCycle(cycleSeed, numOvers - oversDone);
-    oversDone += cycleOvers;
-    totalRuns += inn1.runs + inn2.runs;
-    totalWickets += inn1.wickets + inn2.wickets;
-    totalLegalBalls += inn1.legalBalls + inn2.legalBalls;
-    totalWides += inn1.wides + inn2.wides;
-    totalNoBalls += inn1.noBalls + inn2.noBalls;
-    allOverRuns.push(...inn1.overRuns, ...inn2.overRuns);
-    if (inn1.endReason) inningsEndReasons[inn1.endReason] = (inningsEndReasons[inn1.endReason] || 0) + 1;
-    if (inn2.endReason) inningsEndReasons[inn2.endReason] = (inningsEndReasons[inn2.endReason] || 0) + 1;
-    inningsCount += 2;
+    const result = generateNextBall(state, odds);
+    if (!result) {
+      // Innings 2 complete -> start next cycle, innings 1.
+      cycleSeed++;
+      state = createInitialState(`stats-${cycleSeed}`, cycleSeed);
+      ballsInCurrentOver = 0;
+      currentOverRuns = 0;
+      continue;
+    }
+    const { ball, nextState } = result;
+    const prevState = state;
+
+    if (ball.extraType === 'wide') totalWides++;
+    if (ball.extraType === 'noball') totalNoBalls++;
+
+    currentOverRuns += ball.runs + ball.extraRuns;
+    if (ball.isLegal) {
+      ballsInCurrentOver++;
+      totalLegalBalls++;
+    }
+
+    const inningsWickets = prevState.wickets + (ball.isWicket ? 1 : 0);
+
+    // Detect innings 1 -> innings 2 boundary
+    if (prevState.innings === 1 && nextState.innings === 2) {
+      totalInnings++;
+      totalWickets += inningsWickets;
+      const reason = inningsWickets >= MAX_WICKETS ? 'all_out' : 'overs_complete';
+      inningsEndReasons[reason] = (inningsEndReasons[reason] || 0) + 1;
+      // Discard partial over at innings boundary
+      ballsInCurrentOver = 0;
+      currentOverRuns = 0;
+    }
+
+    // Detect innings 2 -> match complete -> next cycle
+    if (prevState.innings === 2 && nextState.isMatchComplete) {
+      totalInnings++;
+      totalWickets += inningsWickets;
+      const target = prevState.targetRuns;
+      const inn2Total = prevState.totalRuns + ball.runs + ball.extraRuns;
+      let reason: string;
+      if (target !== null && inn2Total >= target) {
+        reason = 'target_reached';
+      } else if (inningsWickets >= MAX_WICKETS) {
+        reason = 'all_out';
+      } else {
+        reason = 'overs_complete';
+      }
+      inningsEndReasons[reason] = (inningsEndReasons[reason] || 0) + 1;
+      // Start next cycle, innings 1
+      cycleSeed++;
+      state = createInitialState(`stats-${cycleSeed}`, cycleSeed);
+      ballsInCurrentOver = 0;
+      currentOverRuns = 0;
+      continue;
+    }
+
+    state = nextState;
+
+    // Count a full over when 6 legal balls are done
+    if (ballsInCurrentOver >= LEGAL_BALLS_PER_OVER) {
+      allOverRuns.push({
+        runs: currentOverRuns,
+        bucket: getBucketFromRuns(currentOverRuns),
+      });
+      currentOverRuns = 0;
+      ballsInCurrentOver = 0;
+      oversDone++;
+      totalRuns += allOverRuns[allOverRuns.length - 1].runs;
+    }
   }
 
   const totalOvers = allOverRuns.length;
   const bucketCounts: Record<string, number> = { '0-5': 0, '6-10': 0, '11+': 0 };
   for (const { bucket } of allOverRuns) {
-    bucketCounts[bucket]++;
+    bucketCounts[bucket] = (bucketCounts[bucket] || 0) + 1;
   }
 
   const bucketPercentages: Record<string, number> = {};
@@ -178,11 +163,13 @@ function runSimulation(numOvers: number, seed: number): SimStats {
     totalOvers,
     totalRuns,
     totalWickets,
+    totalInnings,
     totalLegalBalls,
     totalWides,
     totalNoBalls,
     avgRunsPerOver: totalOvers > 0 ? totalRuns / totalOvers : 0,
-    avgRunsPerInnings: totalRuns / (inningsCount / 2),
+    avgRunsPerInnings: totalInnings > 0 ? totalRuns / totalInnings : 0,
+    avgWicketsPerInnings: totalInnings > 0 ? totalWickets / totalInnings : 0,
     bucketDistribution: bucketCounts,
     bucketPercentages,
     inningsEndReasons,
@@ -204,6 +191,7 @@ function printStats(label: string, oddsLabel: string, stats: SimStats): void {
   console.log(`Total overs:    ${stats.totalOvers}`);
   console.log(`Avg runs/over:  ${stats.avgRunsPerOver.toFixed(2)}`);
   console.log(`Avg runs/inn:   ${stats.avgRunsPerInnings.toFixed(2)}`);
+  console.log(`Avg wkts/inn:   ${stats.avgWicketsPerInnings.toFixed(2)}`);
   console.log(
     `Buckets: 0-5: ${stats.bucketPercentages['0-5'].toFixed(1)}% ` +
     `(${stats.bucketDistribution['0-5']}) | ` +
@@ -222,29 +210,26 @@ function main(): void {
   console.log('=== Cricket Simulator Statistics ===\n');
   console.log(`Simulating ${NUM_OVERS} full overs...\n`);
 
-  console.log('--- ODDS (BEFORE) ---');
+  console.log('--- ODDS (BEFORE TUNING) ---');
+  console.log(JSON.stringify(BEFORE_ODDS, null, 2));
+  console.log('');
+
+  const before = simulateContinuousOvers(NUM_OVERS, 42, BEFORE_ODDS);
+  printStats('BEFORE', 'old odds', before);
+
+  console.log('--- ODDS (AFTER TUNING) ---');
   console.log(JSON.stringify(DELIVERY_ODDS, null, 2));
   console.log('');
 
-  const before = runSimulation(NUM_OVERS, 42);
-  printStats('BEFORE', 'current odds', before);
-
-  console.log('--- ODDS (AFTER TUNING) ---');
-  console.log('Note: tuning requires editing DELIVERY_ODDS in shared/src/simulator.ts');
-  console.log(
-    'Suggested: dot 0.51 -> 0.45, run1 ~0.102 -> 0.11, run2 ~0.075 -> 0.085, ' +
-    'run3 ~0.044 -> 0.05, run4 ~0.062 -> 0.07, run5 ~0.017 -> 0.02, run6 ~0.104 -> 0.105'
-  );
-  console.log('');
-
-  // Re-run with the same current odds to show a stable AFTER baseline
-  // (real tuning is done by editing simulator.ts DELIVERY_ODDS and re-running)
-  const after = runSimulation(NUM_OVERS, 43);
-  printStats('AFTER (re-run, same odds)', 'same odds (re-run)', after);
+  const after = simulateContinuousOvers(NUM_OVERS, 43, DELIVERY_ODDS);
+  printStats('AFTER', 'tuned odds', after);
 
   console.log('=== Summary ===');
   console.log(
     `Avg runs/over:  ${before.avgRunsPerOver.toFixed(2)} -> ${after.avgRunsPerOver.toFixed(2)}`
+  );
+  console.log(
+    `Avg wkts/inn:   ${before.avgWicketsPerInnings.toFixed(2)} -> ${after.avgWicketsPerInnings.toFixed(2)}`
   );
   console.log(
     `Buckets:        ${before.bucketPercentages['0-5'].toFixed(1)}%/${before.bucketPercentages['6-10'].toFixed(1)}%/${before.bucketPercentages['11+'].toFixed(1)}% ` +

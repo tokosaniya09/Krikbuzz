@@ -1,3 +1,7 @@
+import { MatchState, GeneratedBall, WicketType, DeliveryOdds, createInitialState, deriveState, generateNextBall, startNextCycle, DELIVERY_ODDS, WICKET_DISTRIBUTION } from './simulator.js';
+export type { MatchState, GeneratedBall, WicketType, DeliveryOdds };
+export { createInitialState, deriveState, generateNextBall, startNextCycle, DELIVERY_ODDS, WICKET_DISTRIBUTION };
+
 // Shared types and message definitions for Krikbuzz Live
 
 export type Role = 'fan' | 'admin';
@@ -38,7 +42,6 @@ export interface Ball {
 }
 
 export type ExtraType = 'none' | 'wide' | 'noball' | 'bye' | 'legbye';
-export type WicketType = 'bowled' | 'caught' | 'lbw' | 'run_out' | 'stumped' | 'hit_wicket' | 'obstructing';
 
 export interface OverResult {
   id: string;
@@ -228,8 +231,6 @@ export interface ErrorResponse {
 // Helper functions
 export { computeScoreboard } from './scoreboard.js';
 export { SeededRNG, createRngFromString } from './rng.js';
-export { createInitialState, deriveState, generateNextBall, DELIVERY_ODDS } from './simulator.js';
-export type { MatchState, GeneratedBall } from './simulator.js';
 
 export function getBucketFromRuns(runs: number): Bucket {
   if (runs <= 5) return '0-5';
