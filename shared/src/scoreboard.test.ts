@@ -131,6 +131,16 @@ describe('computeScoreboard', () => {
       expect(result.batter.runs).toBe(0);
       expect(result.bowler.runs).toBe(5);
     });
+
+    it('only a wide gives runRate 0', () => {
+      const balls = [
+        createBall({ seq: 1, extraType: 'wide', extraRuns: 1, isLegal: false, ballInOver: 1 }),
+      ];
+      const result = computeScoreboard(balls);
+      expect(result.runs).toBe(1);
+      expect(result.overs).toBe('0.0');
+      expect(result.runRate).toBe(0);
+    });
   });
 
   describe('no-balls', () => {
@@ -146,7 +156,7 @@ describe('computeScoreboard', () => {
       expect(result.bowler.runs).toBe(2);
     });
 
-    it('wicket on no-ball does not count as wicket', () => {
+    it('run-out on no-ball counts as wicket (isWicket as given)', () => {
       const balls = [
         createBall({
           seq: 1,
@@ -155,14 +165,14 @@ describe('computeScoreboard', () => {
           extraRuns: 1,
           isLegal: false,
           isWicket: true,
-          wicketType: 'caught',
+          wicketType: 'run_out',
           ballInOver: 1
         }),
       ];
       const result = computeScoreboard(balls);
       expect(result.runs).toBe(1); // 1 extra run
-      expect(result.wickets).toBe(0); // wicket on no-ball doesn't count
-      expect(result.bowler.wickets).toBe(0);
+      expect(result.wickets).toBe(1); // run-out on no-ball counts
+      expect(result.bowler.wickets).toBe(1);
     });
 
     it('no-ball + runs off bat counts runs but not ball', () => {
@@ -221,15 +231,6 @@ describe('computeScoreboard', () => {
       expect(result.bowler.wickets).toBe(1);
     });
 
-    it('does not count wicket on no-ball', () => {
-      const balls = [
-        createBall({ seq: 1, runs: 0, extraType: 'noball', extraRuns: 1, isLegal: false, isWicket: true, wicketType: 'caught', ballInOver: 1 }),
-      ];
-      const result = computeScoreboard(balls);
-      expect(result.wickets).toBe(0);
-      expect(result.bowler.wickets).toBe(0);
-    });
-
     it('counts multiple wickets', () => {
       const balls = [
         createBall({ seq: 1, isWicket: true, wicketType: 'bowled', ballInOver: 1 }),
@@ -239,6 +240,53 @@ describe('computeScoreboard', () => {
       const result = computeScoreboard(balls);
       expect(result.wickets).toBe(3);
       expect(result.bowler.wickets).toBe(3);
+    });
+  });
+
+  describe('run rate', () => {
+    it('12 runs after 9 legal balls gives runRate 8.0', () => {
+      const balls = Array.from({ length: 9 }, (_, i) =>
+        createBall({ seq: i + 1, runs: 12 / 9, ballInOver: (i % 6) + 1, over: Math.floor(i / 6) + 1 })
+      );
+      // Actually let's just set runs properly
+      const properBalls = [
+        createBall({ seq: 1, runs: 2, ballInOver: 1 }),
+        createBall({ seq: 2, runs: 2, ballInOver: 2 }),
+        createBall({ seq: 3, runs: 1, ballInOver: 3 }),
+        createBall({ seq: 4, runs: 2, ballInOver: 4 }),
+        createBall({ seq: 5, runs: 2, ballInOver: 5 }),
+        createBall({ seq: 6, runs: 1, ballInOver: 6 }),
+        createBall({ seq: 7, runs: 1, ballInOver: 1, over: 2 }),
+        createBall({ seq: 8, runs: 1, ballInOver: 2, over: 2 }),
+        createBall({ seq: 9, runs: 0, ballInOver: 3, over: 2 }),
+      ];
+      const result = computeScoreboard(properBalls);
+      expect(result.runs).toBe(12);
+      expect(result.overs).toBe('1.3');
+      expect(result.runRate).toBe(8.0);
+    });
+
+    it('6 runs after 3 legal balls gives runRate 12.0', () => {
+      const balls = [
+        createBall({ seq: 1, runs: 2, ballInOver: 1 }),
+        createBall({ seq: 2, runs: 2, ballInOver: 2 }),
+        createBall({ seq: 3, runs: 2, ballInOver: 3 }),
+      ];
+      const result = computeScoreboard(balls);
+      expect(result.runs).toBe(6);
+      expect(result.overs).toBe('0.3');
+      expect(result.runRate).toBe(12.0);
+    });
+
+    it('handles zero legal balls (only wides/noballs)', () => {
+      const balls = [
+        createBall({ seq: 1, extraType: 'wide', extraRuns: 2, isLegal: false, ballInOver: 1 }),
+        createBall({ seq: 2, extraType: 'noball', extraRuns: 1, isLegal: false, ballInOver: 1 }),
+      ];
+      const result = computeScoreboard(balls);
+      expect(result.overs).toBe('0.0');
+      expect(result.runs).toBe(3);
+      expect(result.runRate).toBe(0);
     });
   });
 
@@ -271,7 +319,7 @@ describe('computeScoreboard', () => {
       const result = computeScoreboard(balls);
       expect(result.overs).toBe('0.4');
       expect(result.runs).toBe(8);
-      // Run rate: 8 runs / (4/6) overs = 12.0
+      // Run rate: 8 * 6 / 4 = 12.0
       expect(result.runRate).toBe(12.0);
     });
 
@@ -285,13 +333,44 @@ describe('computeScoreboard', () => {
   });
 
   describe('bowler overs display', () => {
-    it('shows bowler overs in X.Y format', () => {
-      const balls = Array.from({ length: 8 }, (_, i) =>
+    it('shows bowler overs in X.Y format (6 legal balls = 1.0)', () => {
+      const balls = Array.from({ length: 6 }, (_, i) =>
+        createBall({ seq: i + 1, runs: 1, bowler: 'Bowler X', ballInOver: i + 1 })
+      );
+      const result = computeScoreboard(balls);
+      expect(result.bowler.overs).toBe(1.0);
+    });
+
+    it('shows bowler overs in X.Y format (12 legal balls = 2.0)', () => {
+      const balls = Array.from({ length: 12 }, (_, i) =>
         createBall({ seq: i + 1, runs: 1, bowler: 'Bowler X', over: i < 6 ? 1 : 2, ballInOver: (i % 6) + 1 })
       );
       const result = computeScoreboard(balls);
-      // 8 legal balls = 1.2 overs for bowler
-      expect(result.bowler.overs).toBe(1.2);
+      expect(result.bowler.overs).toBe(2.0);
+    });
+
+    it('shows bowler overs in X.Y format (18 legal balls = 3.0)', () => {
+      const balls = Array.from({ length: 18 }, (_, i) =>
+        createBall({ seq: i + 1, runs: 1, bowler: 'Bowler X', over: Math.floor(i / 6) + 1, ballInOver: (i % 6) + 1 })
+      );
+      const result = computeScoreboard(balls);
+      expect(result.bowler.overs).toBe(3.0);
+    });
+
+    it('shows bowler overs in X.Y format (9 legal balls = 1.3)', () => {
+      const balls = Array.from({ length: 9 }, (_, i) =>
+        createBall({ seq: i + 1, runs: 1, bowler: 'Bowler X', over: Math.floor(i / 6) + 1, ballInOver: (i % 6) + 1 })
+      );
+      const result = computeScoreboard(balls);
+      expect(result.bowler.overs).toBe(1.3);
+    });
+
+    it('shows bowler overs in X.Y format (30 legal balls = 5.0)', () => {
+      const balls = Array.from({ length: 30 }, (_, i) =>
+        createBall({ seq: i + 1, runs: 1, bowler: 'Bowler X', over: Math.floor(i / 6) + 1, ballInOver: (i % 6) + 1 })
+      );
+      const result = computeScoreboard(balls);
+      expect(result.bowler.overs).toBe(5.0);
     });
 
     it('handles bowler with no legal balls', () => {
@@ -303,18 +382,71 @@ describe('computeScoreboard', () => {
     });
   });
 
-  describe('run rate edge cases', () => {
-    it('handles zero overs (no legal balls)', () => {
-      const balls = [
-        createBall({ seq: 1, extraType: 'wide', extraRuns: 2, isLegal: false, ballInOver: 1 }),
-        createBall({ seq: 2, extraType: 'noball', extraRuns: 1, isLegal: false, ballInOver: 1 }),
-      ];
-      const result = computeScoreboard(balls);
-      expect(result.overs).toBe('0.0');
-      expect(result.runs).toBe(3);
-      // Run rate with 0 overs: runs * 6 / max(1, ballsInOver) where ballsInOver = 0
-      // So runs * 6 / 1 = 18
-      expect(result.runRate).toBe(18.0);
+  describe('random ball sequences validation', () => {
+    it('matches independent calculation for random sequences', () => {
+      // Test multiple random sequences
+      for (let testRun = 0; testRun < 20; testRun++) {
+        const numBalls = Math.floor(Math.random() * 30) + 1;
+        const balls: Ball[] = [];
+
+        for (let i = 0; i < numBalls; i++) {
+          const isLegal = Math.random() > 0.3;
+          const extraType = isLegal ? 'none' : (Math.random() > 0.5 ? 'wide' : 'noball');
+          const extraRuns = extraType === 'none' ? 0 : (extraType === 'wide' ? Math.floor(Math.random() * 5) + 1 : 1);
+          const runs = isLegal ? Math.floor(Math.random() * 7) : Math.floor(Math.random() * 7);
+          const isWicket = isLegal && Math.random() < 0.08; // 8% chance of wicket on legal ball
+
+          balls.push(createBall({
+            seq: i + 1,
+            runs,
+            extraType,
+            extraRuns,
+            isLegal,
+            isWicket,
+            ballInOver: (i % 6) + 1,
+            over: Math.floor(i / 6) + 1,
+            batter: `Batter${Math.floor(i / 6) % 2 + 1}`,
+            bowler: `Bowler${Math.floor(i / 6) % 2 + 1}`,
+          }));
+        }
+
+        const result = computeScoreboard(balls);
+
+        // Independent calculation
+        let expectedRuns = 0;
+        let expectedWickets = 0;
+        let expectedLegalBalls = 0;
+        const expectedBowlerLegalBalls = new Map<string, number>();
+
+        for (const ball of balls) {
+          expectedRuns += ball.runs + ball.extraRuns;
+          if (ball.isWicket) expectedWickets++;
+          if (ball.isLegal) {
+            expectedLegalBalls++;
+            expectedBowlerLegalBalls.set(ball.bowler, (expectedBowlerLegalBalls.get(ball.bowler) || 0) + 1);
+          }
+        }
+
+        const expectedOvers = Math.floor(expectedLegalBalls / 6);
+        const expectedBallsInOver = expectedLegalBalls % 6;
+        const expectedOversStr = `${expectedOvers}.${expectedBallsInOver}`;
+
+        const expectedRunRate = expectedLegalBalls > 0
+          ? Math.round((expectedRuns * 6 / expectedLegalBalls) * 10) / 10
+          : 0;
+
+        const latestBall = balls[balls.length - 1];
+        const expectedBowlerLegal = expectedBowlerLegalBalls.get(latestBall.bowler) || 0;
+        const expectedBowlerOversCompleted = Math.floor(expectedBowlerLegal / 6);
+        const expectedBowlerBallsInOver = expectedBowlerLegal % 6;
+        const expectedBowlerOversDisplay = expectedBowlerOversCompleted + (expectedBowlerBallsInOver / 10);
+
+        expect(result.runs).toBe(expectedRuns);
+        expect(result.wickets).toBe(expectedWickets);
+        expect(result.overs).toBe(expectedOversStr);
+        expect(result.runRate).toBe(expectedRunRate);
+        expect(result.bowler.overs).toBe(expectedBowlerOversDisplay);
+      }
     });
   });
 

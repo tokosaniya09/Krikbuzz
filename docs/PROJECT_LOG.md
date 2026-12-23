@@ -152,30 +152,38 @@ curl -X POST http://localhost:3000/api/auth/login \
 **Step 3a: computeScoreboard pure function with unit tests**
 - Created `shared/src/scoreboard.ts` with `computeScoreboard(balls: Ball[]): Scoreboard` — pure function, no side effects, no database calls
 - Exported from `shared/src/index.ts` for use across server and web
-- 27 comprehensive unit tests in `shared/src/scoreboard.test.ts` covering:
+- 34 comprehensive unit tests in `shared/src/scoreboard.test.ts` covering:
   - Empty balls (zeroed scoreboard)
   - Normal legal balls (runs, wickets, overs, batter/bowler stats)
-  - Wides (runs to total, not batter, not legal ball)
-  - No-balls (runs to total, wicket on no-ball doesn't count)
+  - Wides (runs to total, not batter, not legal ball) — including test that only a wide gives runRate 0
+  - No-balls (runs to total, wicket on no-ball doesn't count for dismissal types; run-out on no-ball counts as wicket)
   - Byes and legbyes (runs to total, not batter runs, but legal balls)
-  - Wickets (count on legal, not on no-ball)
+  - Wickets (count on legal, run-out on no-ball counts)
   - 6th legal ball boundary (overs formatting: 1.0, 2.0)
   - Innings ending mid-over (incomplete overs, run rate projection)
-  - Bowler overs display (X.Y format)
-  - Run rate edge cases (zero overs)
+  - Bowler overs display (X.Y format where Y is balls 0-5: 6→1.0, 12→2.0, 18→3.0, 9→1.3, 30→5.0)
+  - Run rate: runs * 6 / legalBalls, rounded to 1 decimal; 0 when no legal balls (12 runs/9 balls→8.0, 6 runs/3 balls→12.0)
   - Complex mixed scenarios
   - Multiple batters and bowlers
+  - Random ball sequences validation against independent calculation (20 iterations)
 
 **Step 3b: Refactor server to use computeScoreboard**
 - Updated `server/src/routes/matches.ts`: Removed duplicated scoreboard calculation logic, now calls `computeScoreboard(transformedBalls)` from shared
 - Updated `server/src/ws/handler.ts`: Removed `calculateScoreboard` database function, now uses `computeScoreboard` from shared for both missed balls replay and current state
 - Both files now transform DB balls to shared `Ball[]` type and delegate to pure function
 
+**Bug fixes applied:**
+- Fixed runRate formula to use `runs * 6 / legalBalls` (not `runs / overs`)
+- Fixed bowler overs display to count legal balls as integer and format as whole overs + balls (not fractional overs)
+- Fixed wickets to count `isWicket` as given (including run-out on no-ball); only the generator restricts valid wickets
+- Added explicit tests for: 12 runs/9 balls → 8.0 runRate, 6 runs/3 balls → 12.0 runRate, bowler overs at 6/12/18/30 legal balls, only wide → runRate 0, run-out on no-ball → 1 wicket
+- Added property-based style test running 20 random ball sequences validated against independent calculation
+
 **Verified:**
 - `npm run build` → all 3 workspaces compile (shared, server, web)
-- `npm run test --workspace=shared` → 27 tests pass
+- `npm run test --workspace=shared` → 34 tests pass
 - `npm run test:server` → 27 tests pass
-- Total: 54 tests pass across shared + server
+- Total: 61 tests pass across shared + server
 
 ---
 

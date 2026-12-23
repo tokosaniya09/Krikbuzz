@@ -163,12 +163,12 @@ Client → Server on connect: query params `matchId=<id>&since=<seq>` (optional 
   - WebSocket handler — for missed balls replay and current state
 - **Rules encoded:**
   - Runs = runs off bat + extraRuns (wides, noballs, byes, legbyes all count)
-  - Wickets = only on legal balls; wicket on no-ball does NOT count
+  - Wickets = count `isWicket` as given, including a run-out on a no-ball. The generator must only create valid wickets.
   - Overs = legal balls / 6 (format "X.Y" where Y is 0-5 legal balls in current over)
   - Batter stats: runs off bat only, balls faced = legal balls only
-  - Bowler stats: runs conceded (bat + extras), wickets (not on no-ball), overs = legal balls bowled / 6
-  - Run rate: runs per over (one decimal); if 0 overs completed, projects from balls faced
-- **Reason:** Single source of truth for scoreboard logic; eliminates duplication between REST and WebSocket; testable in isolation with 27 unit tests covering all cricket edge cases (wides, noballs, byes, legbyes, wickets on no-ball, mid-over innings end, run rate projection).
+  - Bowler stats: runs conceded (bat + extras), wickets (count isWicket as given), overs = legal balls bowled (integer count), displayed as whole overs plus balls (e.g., 18 legal balls = 3.0, 9 = 1.3)
+  - Run rate: runs * 6 / legalBalls, rounded to 1 decimal; 0 when there are no legal balls
+- **Reason:** Single source of truth for scoreboard logic; eliminates duplication between REST and WebSocket; testable in isolation with 34 unit tests covering all cricket edge cases (wides, noballs, byes, legbyes, wickets on no-ball including run-out, mid-over innings end, run rate projection, bowler overs display, random sequence validation).
 
 ---
 
