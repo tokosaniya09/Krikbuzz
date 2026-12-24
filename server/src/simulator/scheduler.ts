@@ -341,7 +341,7 @@ export class Simulator {
     // Generate the next ball
     const result = generateNextBall(this.state, DELIVERY_ODDS);
     if (result === null) {
-      // Match is complete; start next cycle
+      // Match is complete; start next cycle AND generate first ball of next cycle in same tick
       this.state = startNextCycle(this.state);
       this.cycleBalls = []; // Reset cycle balls for new cycle
       const scoreboard = computeScoreboard([]);
@@ -351,7 +351,59 @@ export class Simulator {
         innings: this.state.innings,
         scoreboard,
       });
-      // Schedule next tick
+
+      // Generate the first ball of the new cycle in the same tick
+      const nextResult = generateNextBall(this.state, DELIVERY_ODDS);
+      if (nextResult === null) {
+        this.scheduleNext();
+        return;
+      }
+      const { ball, nextState } = nextResult;
+
+      // Run the transaction
+      try {
+        await this.transactionBall(ball, nextState);
+      } catch (err) {
+        console.error(`[Simulator] Transaction failed for ball, retrying:`, err);
+        this.scheduleNext(1000);
+        return;
+      }
+
+      const committedBall: Ball = {
+        id: `${this.matchId}-${ball.seq}`,
+        matchId: this.matchId,
+        seq: ball.seq,
+        cycle: ball.cycle,
+        innings: ball.innings,
+        over: ball.over,
+        ballInOver: ball.ballInOver,
+        batter: ball.batter,
+        bowler: ball.bowler,
+        runs: ball.runs,
+        extraType: ball.extraType,
+        extraRuns: ball.extraRuns,
+        isLegal: ball.isLegal,
+        isWicket: ball.isWicket,
+        wicketType: ball.wicketType,
+        commentary: ball.commentary,
+        createdAt: new Date(),
+      };
+      this.cycleBalls.push(committedBall);
+      const sb = computeScoreboard(this.cycleBalls.filter(b => b.innings === nextState.innings));
+      safeEmit('ball', { ball: committedBall, scoreboard: sb });
+      if (ball.isLegal && ball.ballInOver >= 6) {
+        const actualRuns = ball.runs + ball.extraRuns;
+        const actualBucket = getBucketFromRuns(actualRuns);
+        safeEmit('over_end', { actualBucket, runs: actualRuns, scoreboard: sb });
+        if (!nextState.isInningsComplete && !nextState.isMatchComplete) {
+          safeEmit('over_start', { over: nextState.over });
+        }
+      }
+      if (nextState.isInningsComplete) {
+        const winner: 'innings' | 'match' | null = nextState.innings === 1 ? 'innings' : 'match';
+        safeEmit('innings_end', { winner, scoreboard: sb });
+      }
+      this.state = nextState;
       this.scheduleNext();
       return;
     }
@@ -446,7 +498,7 @@ export class Simulator {
         this.matchId,
         ball.cycle,
         ball.innings,
-        ball.over - 1, // Store as 0-based
+        ball.over, // Store as 1-based
         ball.ballInOver,
         nextSeq,
         ball.runs,
@@ -466,8 +518,8 @@ export class Simulator {
         const overRes = await this.client!.query(`
           SELECT COALESCE(SUM(runs + extra_runs), 0) as runs
           FROM balls
-          WHERE match_id = $1 AND cycle = $2 AND innings = $3 AND over = $4 AND is_legal = TRUE
-        `, [this.matchId, ball.cycle, ball.innings, ball.over - 1]);
+          WHERE match_id = $1 AND cycle = $2 AND innings = $3 AND over = $4
+        `, [this.matchId, ball.cycle, ball.innings, ball.over]);
 
         const actualRuns = parseInt(overRes.rows[0].runs, 10);
         const actualBucket = getBucketFromRuns(actualRuns);
@@ -478,11 +530,11 @@ export class Simulator {
           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
           ON CONFLICT (match_id, cycle, innings, over) DO NOTHING
         `, [
-          `${this.matchId}-${ball.cycle}-${ball.innings}-${ball.over - 1}`,
+          `${this.matchId}-${ball.cycle}-${ball.innings}-${ball.over}`,
           this.matchId,
           ball.cycle,
           ball.innings,
-          ball.over - 1,
+          ball.over,
           actualRuns,
           actualBucket,
           now,
@@ -504,7 +556,7 @@ export class Simulator {
           this.matchId,
           ball.cycle,
           ball.innings,
-          ball.over - 1,
+          ball.over,
           actualBucket,
           now,
         ]);

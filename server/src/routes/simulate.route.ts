@@ -19,7 +19,7 @@ async function ensureMatch(req: Request, res: Response): Promise<boolean> {
 }
 
 interface SimulateBody {
-  action: 'start' | 'stop' | 'reset';
+  action: 'start' | 'pause' | 'resume' | 'status';
 }
 
 router.post('/:id/simulate', authMiddleware, requireAdmin, async (req: Request, res: Response) => {
@@ -30,8 +30,8 @@ router.post('/:id/simulate', authMiddleware, requireAdmin, async (req: Request, 
   if (matchCheck === false) return;
 
   const { action } = req.body as SimulateBody || {};
-  if (!action || !['start', 'stop', 'reset'].includes(action)) {
-    return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Invalid or missing action. Must be "start" | "stop" | "reset".' } });
+  if (!action || !['start', 'pause', 'resume', 'status'].includes(action)) {
+    return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Invalid or missing action. Must be "start" | "pause" | "resume" | "status".' } });
   }
 
   const sim = Simulator.getSimulator(matchId);
@@ -50,44 +50,39 @@ router.post('/:id/simulate', authMiddleware, requireAdmin, async (req: Request, 
         return res.json({ matchId, action: 'start', running: true, cycle: newSim.currentState.cycle, innings: newSim.currentState.innings, over: newSim.currentState.over, ballInOver: newSim.currentState.ballInOver });
       } catch (err: any) {
         if (err.message.includes('advisory lock')) {
-          return res.status(409).json({ error: { code: 'LOCK_CONFLICT', message: 'Another simulator instance is running for this match. Use "stop" first.' } });
+          // Lock conflict → idempotent 200
+          return res.json({ matchId, action: 'start', running: true, cycle: sim ? sim.currentState.cycle : 0, innings: sim ? sim.currentState.innings : 1, over: sim ? sim.currentState.over : 0, ballInOver: sim ? sim.currentState.ballInOver : 0 });
         }
         return res.status(500).json({ error: { code: 'INTERNAL_ERROR', message: err.message } });
       }
     }
 
-    case 'stop': {
+    case 'pause': {
       if (!sim) {
-        return res.json({ matchId, action: 'stop', running: false, cycle: 0, innings: 1, over: 0, ballInOver: 0 });
+        return res.json({ matchId, action: 'pause', running: false, paused: true });
       }
-      try {
-        await sim.stop();
-        return res.json({ matchId, action: 'stop', running: false, cycle: sim.currentState.cycle, innings: sim.currentState.innings, over: sim.currentState.over, ballInOver: sim.currentState.ballInOver });
-      } catch (err: any) {
-        return res.status(500).json({ error: { code: 'INTERNAL_ERROR', message: err.message } });
-      }
+      sim.pause();
+      // Auto-resume after SIM_MAX_PAUSE_MS (default 60000)
+      const maxPause = parseInt(process.env.SIM_MAX_PAUSE_MS || '60000', 10);
+      setTimeout(() => {
+        if (sim.isRunning()) sim.resume();
+      }, maxPause);
+      return res.json({ matchId, action: 'pause', running: sim.isRunning(), paused: true });
     }
 
-    case 'reset': {
-      // Reset: stop the simulator and clear all match data
-      if (sim) {
-        try {
-          await sim.stop();
-        } catch (err) {
-          // Best-effort stop; continue with reset
-        }
+    case 'resume': {
+      if (!sim) {
+        return res.json({ matchId, action: 'resume', running: false, paused: false });
       }
-      // Delete all match data from DB
-      try {
-        await db.delete(schema.balls).where(eq(schema.balls.matchId, matchId));
-        await db.delete(schema.overResults).where(eq(schema.overResults.matchId, matchId));
-        await db.delete(schema.predictions).where(eq(schema.predictions.matchId, matchId));
-        await db.delete(schema.chatMessages).where(eq(schema.chatMessages.matchId, matchId));
-      } catch (err: any) {
-        return res.status(500).json({ error: { code: 'INTERNAL_ERROR', message: err.message } });
+      sim.resume();
+      return res.json({ matchId, action: 'resume', running: sim.isRunning(), paused: false });
+    }
+
+    case 'status': {
+      if (!sim) {
+        return res.json({ matchId, action: 'status', running: false, cycle: 0, innings: 1, over: 0, ballInOver: 0 });
       }
-      // Return reset state
-      return res.json({ matchId, action: 'reset', running: false, cycle: 0, innings: 1, over: 0, ballInOver: 0 });
+      return res.json({ matchId, action: 'status', running: sim.isRunning(), cycle: sim.currentState.cycle, innings: sim.currentState.innings, over: sim.currentState.over, ballInOver: sim.currentState.ballInOver });
     }
 
     default:
