@@ -3,6 +3,7 @@ import {
   createInitialState,
   deriveState,
   generateNextBall,
+  startNextCycle,
   DELIVERY_ODDS,
   MATCH_FORMAT,
   WICKET_TYPES,
@@ -345,23 +346,50 @@ describe('generateNextBall - match flow', () => {
     }
   });
 
-  it('cycle increments only after innings 2 ends', () => {
-    const { balls } = runMatch(42);
-    const cycles = new Set(balls.map(b => b.cycle));
-    // Should have cycle 1
-    expect(cycles.has(1)).toBe(true);
-
-    // If cycle 2 exists, its first ball should be innings 1
-    if (cycles.has(2)) {
-      const cycle2Balls = balls.filter(b => b.cycle === 2);
-      if (cycle2Balls.length > 0) {
-        expect(cycle2Balls[0].innings).toBe(1);
+  it('cycle flows c1i1 -> c1i2 -> c2i1 -> c2i2 -> c3i1 via startNextCycle', () => {
+    const runCycle = (state: MatchState, balls: GeneratedBall[]): MatchState => {
+      let s = state;
+      while (true) {
+        const result = generateNextBall(s);
+        if (!result) break;
+        const { ball, nextState } = result;
+        balls.push({ ...ball, seq: balls.length });
+        s = nextState;
+        if (s.isMatchComplete) break;
+        if (balls.length > 10000) break;
       }
-      // Cycle 2 balls start after cycle 1 balls end
-      const lastCycle1Seq = Math.max(...balls.filter(b => b.cycle === 1).map(b => b.seq));
-      const firstCycle2Seq = Math.min(...cycle2Balls.map(b => b.seq));
-      expect(firstCycle2Seq).toBeGreaterThan(lastCycle1Seq);
-    }
+      return s;
+    };
+
+    const balls: GeneratedBall[] = [];
+
+    // c1 i1 -> c1 i2 -> match complete (all balls cycle 1)
+    let s = runCycle(createInitialState(MATCH_ID, 42), balls);
+    expect(s.isMatchComplete).toBe(true);
+    expect(s.cycle).toBe(1);
+    expect(balls.every(b => b.cycle === 1)).toBe(true);
+
+    // startNextCycle is the only place that increments the cycle
+    s = startNextCycle(s);
+    expect(s.cycle).toBe(2);
+    expect(s.innings).toBe(1);
+    expect(s.isMatchComplete).toBe(false);
+
+    // c2 i1 -> c2 i2 -> match complete
+    s = runCycle(s, balls);
+    expect(s.isMatchComplete).toBe(true);
+    expect(s.cycle).toBe(2);
+    expect(balls.filter(b => b.cycle === 2).length).toBeGreaterThan(0);
+
+    // c3 i1
+    s = startNextCycle(s);
+    expect(s.cycle).toBe(3);
+    expect(s.innings).toBe(1);
+    expect(s.isMatchComplete).toBe(false);
+    const result = generateNextBall(s);
+    expect(result).not.toBeNull();
+    expect(result!.ball.cycle).toBe(3);
+    expect(result!.ball.innings).toBe(1);
   });
 
   it('innings 2 target = innings 1 total + 1', () => {

@@ -380,12 +380,13 @@ function applyBall(
       isInningsComplete = false;
       inningsEndReason = null;
     } else {
-      // Innings 2 ended -> match complete, next cycle
+      // Innings 2 ended -> match complete. The finished cycle keeps its own
+      // cycle number with isMatchComplete true; startNextCycle is the only
+      // place that increments the cycle.
       isMatchComplete = true;
       nextInnings = 1;
       nextOver = 0;
       nextBallInOver = 0;
-      nextCycle = state.cycle + 1;
       nextTargetRuns = null;
     }
   }
