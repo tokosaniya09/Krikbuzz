@@ -98,17 +98,53 @@ export class InMemoryBroadcastAdapter implements BroadcastAdapter {
   }
 
   /**
-   * Flush all buffered messages for a client in order, then clear the buffer.
+   * Flush all buffered messages for a client in order, sending each as an individual
+   * WebSocket message in the same format as normal broadcasts. Then clear the buffer.
    */
   flushBufferedMessages(ws: WebSocket): void {
     const buffer = this.bufferedMessages.get(ws);
     if (buffer) {
-      const data = JSON.stringify(buffer);
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(data);
+      for (const message of buffer) {
+        if (ws.readyState === WebSocket.OPEN) {
+          const data = JSON.stringify(message);
+          ws.send(data);
+        }
       }
       this.bufferedMessages.delete(ws);
     }
+  }
+
+  /**
+   * Drain all buffered messages for a client and transition to normal live broadcasting.
+   * This operation is atomic with respect to new events: while draining, new events
+   * are also buffered (since the client stays in replay mode), and only after the
+   * buffer is empty does the client switch to normal live delivery.
+   * Each buffered message is sent individually, preserving sequence order.
+   */
+  drainBufferedMessagesAndTransition(ws: WebSocket): void {
+    // Keep the client in replay mode during the entire drain operation
+    // so that new live events arriving here are also buffered, not sent immediately
+    const buffer = this.bufferedMessages.get(ws);
+    if (!buffer || buffer.length === 0) {
+      // No buffered messages — transition immediately
+      this.removeReplayingClient(ws);
+      return;
+    }
+
+    // Drain each buffered message individually
+    for (const message of buffer) {
+      if (ws.readyState === WebSocket.OPEN) {
+        const data = JSON.stringify(message);
+        ws.send(data);
+      }
+    }
+    // Clear the buffer — new events arriving after this point will be handled
+    // by the normal publish() path, which will buffer them since we haven't
+    // removed the replaying client yet
+    this.bufferedMessages.delete(ws);
+
+    // Now switch to normal live broadcasting
+    this.removeReplayingClient(ws);
   }
 
   publish(matchId: string, message: WSMessage): void {
@@ -126,6 +162,10 @@ export class InMemoryBroadcastAdapter implements BroadcastAdapter {
         }
       }
     }
+  }
+
+  getClientCount(matchId: string): number {
+    return this.clients.get(matchId)?.size ?? 0;
   }
 }
 

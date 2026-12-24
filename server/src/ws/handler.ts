@@ -42,10 +42,10 @@ export function setupWebSocketServer(server: any) {
     // Send missed balls if since provided
     if (since > 0) {
       sendMissedBalls(ws, matchId, since, () => {
-        // Replay completed - remove from replaying set
-        broadcastAdapter.removeReplayingClient(ws);
-        // Flush any buffered live events
-        broadcastAdapter.flushBufferedMessages(ws);
+        // Atomically drain buffered messages and transition to live mode.
+        // This prevents new live events from overtaking buffered messages
+        // during the replay-to-live transition.
+        broadcastAdapter.drainBufferedMessagesAndTransition(ws);
       });
     } else {
       // No replay needed, send current state immediately
@@ -70,38 +70,14 @@ export function setupWebSocketServer(server: any) {
 }
 
 async function sendMissedBalls(ws: WebSocket, matchId: string, since: number, onReplayComplete?: () => void) {
-  // Fetch ALL balls for this match to compute a correct scoreboard
-  // This ensures the scoreboard reflects the full match state, not just the replay subset
+  // Fetch ALL balls for this match in ascending sequence order
   const allBalls = await db.select().from(schema.balls)
     .where(eq(schema.balls.matchId, matchId))
     .orderBy(schema.balls.seq);
 
-  // Accumulate transformed balls from the full match history
-  const transformedBalls: Ball[] = [];
-  for (const ball of allBalls) {
-    transformedBalls.push({
-      id: ball.id,
-      matchId: ball.matchId,
-      seq: ball.seq,
-      cycle: ball.cycle,
-      innings: ball.innings as 1 | 2,
-      over: ball.over,
-      ballInOver: ball.ballInOver,
-      batter: ball.batter,
-      bowler: ball.bowler,
-      runs: ball.runs,
-      extraType: ball.extraType as any,
-      extraRuns: ball.extraRuns,
-      isLegal: ball.isLegal,
-      isWicket: ball.isWicket,
-      wicketType: ball.wicketType as any,
-      commentary: ball.commentary || undefined,
-      createdAt: new Date(ball.createdAt),
-    });
-  }
-
-  // Now send only the missed balls (seq > since) in ascending order
-  // The scoreboard already reflects the full match state from allBalls above
+  // Send missed balls (seq > since) in ascending order.
+  // For each ball's scoreboard, use only balls with seq <= current ball's seq
+  // to represent the match state at that point in time. No double-counting.
   let lastSeqSent = since;
 
   for (const ball of allBalls) {
@@ -110,29 +86,33 @@ async function sendMissedBalls(ws: WebSocket, matchId: string, since: number, on
     // Skip duplicates
     if (ball.seq <= lastSeqSent) continue;
 
-    transformedBalls.push({
-      id: ball.id,
-      matchId: ball.matchId,
-      seq: ball.seq,
-      cycle: ball.cycle,
-      innings: ball.innings as 1 | 2,
-      over: ball.over,
-      ballInOver: ball.ballInOver,
-      batter: ball.batter,
-      bowler: ball.bowler,
-      runs: ball.runs,
-      extraType: ball.extraType as any,
-      extraRuns: ball.extraRuns,
-      isLegal: ball.isLegal,
-      isWicket: ball.isWicket,
-      wicketType: ball.wicketType as any,
-      commentary: ball.commentary || undefined,
-      createdAt: new Date(ball.createdAt),
-    });
+    // Compute scoreboard using balls up to and including this ball's seq
+    // This ensures the scoreboard represents the match state at this ball's sequence number
+    const prefixBalls: Ball[] = [];
+    for (const prev of allBalls) {
+      if (prev.seq > ball.seq) break;
+      prefixBalls.push({
+        id: prev.id,
+        matchId: prev.matchId,
+        seq: prev.seq,
+        cycle: prev.cycle,
+        innings: prev.innings as 1 | 2,
+        over: prev.over,
+        ballInOver: prev.ballInOver,
+        batter: prev.batter,
+        bowler: prev.bowler,
+        runs: prev.runs,
+        extraType: prev.extraType as any,
+        extraRuns: prev.extraRuns,
+        isLegal: prev.isLegal,
+        isWicket: prev.isWicket,
+        wicketType: prev.wicketType as any,
+        commentary: prev.commentary || undefined,
+        createdAt: new Date(prev.createdAt),
+      });
+    }
 
-    lastSeqSent = ball.seq;
-
-    const scoreboard = computeScoreboard(transformedBalls);
+    const scoreboard = computeScoreboard(prefixBalls);
 
     const msg: WSBall = {
       type: 'ball',
@@ -155,6 +135,8 @@ async function sendMissedBalls(ws: WebSocket, matchId: string, since: number, on
     if (ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify(msg));
     }
+
+    lastSeqSent = ball.seq;
   }
 
   // Replay completed - notify caller
