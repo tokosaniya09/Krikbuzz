@@ -117,11 +117,30 @@ async function sendMissedBalls(ws: WebSocket, matchId: string, since: number, on
       for (const ball of chunk) {
         if (ball.seq <= lastSent) continue; // skip dup
 
-        // Reset accumulator on cycle/innings change
+        // Reset accumulator on cycle/innings change; seed with balls seq <= since
+        // so replayed scoreboards match live ones.
         if (ball.cycle !== accumCycle || ball.innings !== accumInnings) {
           accum = [];
           accumCycle = ball.cycle;
           accumInnings = ball.innings;
+          const seedBalls = await db.select().from(schema.balls)
+            .where(and(
+              eq(schema.balls.matchId, matchId),
+              eq(schema.balls.cycle, ball.cycle),
+              eq(schema.balls.innings, ball.innings),
+              sql`${schema.balls.seq} <= ${since}`
+            ))
+            .orderBy(schema.balls.seq);
+          for (const sb of seedBalls) {
+            accum.push({
+              id: sb.id, matchId: sb.matchId, seq: sb.seq, cycle: sb.cycle,
+              innings: sb.innings as 1 | 2, over: sb.over, ballInOver: sb.ballInOver,
+              batter: sb.batter, bowler: sb.bowler, runs: sb.runs,
+              extraType: sb.extraType as any, extraRuns: sb.extraRuns, isLegal: sb.isLegal,
+              isWicket: sb.isWicket, wicketType: sb.wicketType as any,
+              commentary: sb.commentary || undefined, createdAt: new Date(sb.createdAt),
+            });
+          }
         }
         accum.push({
           id: ball.id, matchId: ball.matchId, seq: ball.seq, cycle: ball.cycle,

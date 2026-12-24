@@ -10,6 +10,7 @@ import {
   startNextCycle,
   DELIVERY_ODDS,
   getBucketFromRuns,
+  getOpenPredictionOver,
   Ball,
 } from '@krikbuzz/shared';
 import { pool } from '../db/index.js';
@@ -18,6 +19,7 @@ import { WSBall, WSOverStart, WSOverEnd, WSInningsEnd, WSCycleStart, Scoreboard,
 // ---------------------------------------------------------------------------
 // Event emitter: emitted AFTER each DB commit so listeners cannot stop the loop
 // ---------------------------------------------------------------------------
+const BALL_INTERVAL_MS = parseInt(process.env.BALL_INTERVAL_MS || '2500', 10);
 const simulatorEvents = new EventEmitter();
 
 // Expose the emitter so other modules (e.g. ws handler) can listen
@@ -133,13 +135,23 @@ export class Simulator {
   /** Start the simulator: acquire lock, rebuild state, start loop. */
   async start(): Promise<void> {
     if (this.running) return;
-    this.running = true;
 
     // Register in static registry
     Simulator.register(this.matchId, this);
 
-    // 1. Acquire advisory lock on a dedicated connection
-    await this.acquireLock();
+    // 1. Acquire advisory lock with retry every 5s
+    while (true) {
+      this.running = true;
+      try {
+        await this.acquireLock();
+        break;
+      } catch (_e) {
+        // Failed to acquire — running is false until next attempt
+        this.running = false;
+        await new Promise((r) => setTimeout(r, 5000));
+      }
+    }
+    if (!this.running) return;
 
     // 2. Rebuild state from DB
     await this.rebuildState();
@@ -215,6 +227,15 @@ export class Simulator {
 
     // Lock acquired; we hold the client for the lifetime of this instance
     // (it is not returned to the pool until stop()).
+    // On unexpected error/end, stop generating at once and retry in 5s.
+    const handleConnLoss = () => {
+      if (!this.running) return;
+      this.running = false;
+      this.client = null;
+      setTimeout(() => { void this.start(); }, 5000);
+    };
+    this.client!.on('error', handleConnLoss);
+    this.client!.on('end', handleConnLoss);
   }
 
   /** Rebuild MatchState from the database via deriveState. */
@@ -314,13 +335,13 @@ export class Simulator {
 
     if (delayMs === 2500) {
       // Default: drift-corrected interval based on last target
-      const target = this.lastTarget + 2500;
+      const target = this.lastTarget + BALL_INTERVAL_MS;
       nextDelay = Math.max(0, target - now);
 
       // Log gap warning if we missed the window by > 3 s
       const gap = now - this.lastTarget;
       if (gap > 3000) {
-        console.warn(`[Simulator] Gap of ${gap} ms exceeded 3000 ms threshold — possible drift or GC pause`);
+        console.warn(`[Simulator] Gap of ${gap} ms exceeded ${3000} ms threshold — possible drift or GC pause`);
       }
     } else {
       // Explicit delay: 0 for immediate (testing), 1000 for backoff on error
@@ -391,6 +412,19 @@ export class Simulator {
       this.cycleBalls.push(committedBall);
       const sb = computeScoreboard(this.cycleBalls.filter(b => b.innings === nextState.innings));
       safeEmit('ball', { ball: committedBall, scoreboard: sb });
+
+      // Emit over_start with open_for_predictions at the start of each over
+      if (ball.isLegal && ball.ballInOver === 1) {
+        const pred = getOpenPredictionOver(nextState);
+        safeEmit('over_start', {
+          over: nextState.over,
+          openForPredictions: pred.over,
+          cycle: pred.cycle,
+          innings: pred.innings,
+          scoreboard: sb,
+        });
+      }
+
       if (ball.isLegal && ball.ballInOver >= 6) {
         const actualRuns = ball.runs + ball.extraRuns;
         const actualBucket = getBucketFromRuns(actualRuns);

@@ -3,7 +3,6 @@ import { authMiddleware, requireAdmin } from '../middleware/auth.js';
 import { Simulator, simulatorEvents } from '../simulator/scheduler.js';
 import { db, schema } from '../db/index.js';
 import { eq } from 'drizzle-orm';
-import { matches } from '../db/schema.js';
 
 const router = Router();
 
@@ -19,7 +18,7 @@ async function ensureMatch(req: Request, res: Response): Promise<boolean> {
 }
 
 interface SimulateBody {
-  action: 'start' | 'pause' | 'resume' | 'status';
+  action: 'start' | 'pause' | 'resume' | 'status' | 'stop';
 }
 
 router.post('/:id/simulate', authMiddleware, requireAdmin, async (req: Request, res: Response) => {
@@ -30,8 +29,8 @@ router.post('/:id/simulate', authMiddleware, requireAdmin, async (req: Request, 
   if (matchCheck === false) return;
 
   const { action } = req.body as SimulateBody || {};
-  if (!action || !['start', 'pause', 'resume', 'status'].includes(action)) {
-    return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Invalid or missing action. Must be "start" | "pause" | "resume" | "status".' } });
+  if (!action || !['start', 'pause', 'resume', 'status', 'stop', 'reset'].includes(action)) {
+    return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Invalid or missing action. Must be "start" | "pause" | "resume" | "status" | "stop" | "reset".' } });
   }
 
   const sim = Simulator.getSimulator(matchId);
@@ -55,6 +54,29 @@ router.post('/:id/simulate', authMiddleware, requireAdmin, async (req: Request, 
         }
         return res.status(500).json({ error: { code: 'INTERNAL_ERROR', message: err.message } });
       }
+    }
+
+    case 'stop': {
+      // Stop the simulator instance if running
+      if (sim) {
+        await sim.stop();
+        return res.json({ matchId, action: 'stop', running: false });
+      }
+      // No simulator was running
+      return res.json({ matchId, action: 'stop', running: false });
+    }
+
+    case 'reset': {
+      // Stop the simulator if running
+      if (sim) {
+        await sim.stop();
+      }
+      // Delete all match data from DB
+      await db.delete(schema.balls).where(eq(schema.balls.matchId, matchId));
+      await db.delete(schema.overResults).where(eq(schema.overResults.matchId, matchId));
+      await db.delete(schema.predictions).where(eq(schema.predictions.matchId, matchId));
+      await db.delete(schema.chatMessages).where(eq(schema.chatMessages.matchId, matchId));
+      return res.json({ matchId, action: 'reset', running: false, cycle: 0, innings: 1, over: 0, ballInOver: 0 });
     }
 
     case 'pause': {

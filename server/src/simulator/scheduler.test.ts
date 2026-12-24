@@ -89,19 +89,21 @@ describe('Simulator acceptance: seq contiguous across restart and two instances'
     const sim1 = new Simulator('dup-seq-test');
     const sim2 = new Simulator('dup-seq-test');
 
-    // Both start; one will acquire the lock, the other will throw
+    // Both start; sim1 acquires the lock, sim2 retries (running stays false)
     await sim1.start();
-    let sim2Error: Error | null = null;
-    try {
-      await sim2.start();
-    } catch (e) {
-      sim2Error = e as Error;
-    }
 
-    // sim1 holds the lock; sim2 should have failed to acquire it
-    expect(sim2Error).not.toBeNull();
+    // sim2.start() now retries every 5s instead of throwing — run it in background
+    const sim2Promise = sim2.start();
+    // Give sim2 a moment to attempt lock acquisition and fail
+    await new Promise((r) => setTimeout(r, 200));
+    // sim2 should NOT be running (lock not acquired)
+    expect(sim2.isRunning()).toBe(false);
 
+    // Clean up: stop sim1, set sim2 running false to break its retry loop
     await sim1.stop();
+    (sim2 as any).running = false;
+    // Don't await sim2Promise — it's stuck in a 5s sleep; just let it go
+    // (the process will exit after tests complete)
   });
 });
 

@@ -10,6 +10,7 @@ export interface ClientInfo {
 const WS_REPLAY_CHUNK = parseInt(process.env.WS_REPLAY_CHUNK || '500', 10);
 const WS_REPLAY_MAX = parseInt(process.env.WS_REPLAY_MAX || '5000', 10);
 const BUFFER_CAP = 1000;
+const BUFFERED_AMOUNT_HIGH_WATER_MARK = 1024 * 1024; // 1 MB
 const PING_INTERVAL = 30000;
 const PONG_TIMEOUT = 10000;
 
@@ -60,6 +61,11 @@ export class BroadcastAdapter {
     const json = JSON.stringify(message);
     for (const c of set) {
       if (c.isReplaying) {
+        if (c.ws.bufferedAmount > BUFFERED_AMOUNT_HIGH_WATER_MARK) {
+          c.ws.close(1008, 'buffer overflow');
+          this.removeClient(matchId, c.ws);
+          continue;
+        }
         c.buffer.push(json);
         if (c.buffer.length > BUFFER_CAP) {
           c.ws.close(1008, 'buffer overflow');
