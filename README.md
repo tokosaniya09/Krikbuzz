@@ -147,7 +147,3 @@ KrikBuzz/
 - **Project Log**: `docs/PROJECT_LOG.md` (run commands, phase history, errors/fixes)
 
 ---
-
-## License
-
-MIT

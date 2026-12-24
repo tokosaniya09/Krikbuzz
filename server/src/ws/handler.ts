@@ -4,9 +4,7 @@ import { parse } from 'url';
 import { db, schema } from '../db/index.js';
 import { eq, and, sql } from 'drizzle-orm';
 import { WSMessage, WSBall, Scoreboard, Ball, computeScoreboard, WSInningsEnd, WSCycleStart } from '@krikbuzz/shared';
-
-// Track connected clients per match
-const clients = new Map<string, Set<WebSocket>>();
+import { broadcastAdapter } from './broadcast.js';
 
 export function setupWebSocketServer(server: any) {
   const wss = new WebSocketServer({ noServer: true });
@@ -32,10 +30,7 @@ export function setupWebSocketServer(server: any) {
     }
 
     // Register client
-    if (!clients.has(matchId)) {
-      clients.set(matchId, new Set());
-    }
-    clients.get(matchId)!.add(ws);
+    broadcastAdapter.addClient(matchId, ws);
 
     console.log(`🔌 Client connected to match ${matchId} (since=${since})`);
 
@@ -48,13 +43,13 @@ export function setupWebSocketServer(server: any) {
     sendCurrentState(ws, matchId);
 
     ws.on('close', () => {
-      clients.get(matchId)?.delete(ws);
+      broadcastAdapter.removeClient(matchId, ws);
       console.log(`🔌 Client disconnected from match ${matchId}`);
     });
 
     ws.on('error', (err) => {
       console.error('WebSocket error:', err);
-      clients.get(matchId)?.delete(ws);
+      broadcastAdapter.removeClient(matchId, ws);
     });
   });
 
@@ -62,40 +57,34 @@ export function setupWebSocketServer(server: any) {
 }
 
 async function sendMissedBalls(ws: WebSocket, matchId: string, since: number) {
+  // Single batched query: fetch all missed balls in one round-trip
   const balls = await db.select().from(schema.balls)
     .where(and(eq(schema.balls.matchId, matchId), sql`${schema.balls.seq} > ${since}`))
     .orderBy(schema.balls.seq);
 
+  // Accumulate transformed balls incrementally — no N+1 DB queries needed
+  // since balls are already ordered by seq; each iteration just appends
+  const transformedBalls: Ball[] = [];
   for (const ball of balls) {
-    // Get all balls up to this one for scoreboard calculation
-    const allBallsUpToSeq = await db.select().from(schema.balls)
-      .where(and(
-        eq(schema.balls.matchId, matchId),
-        eq(schema.balls.cycle, ball.cycle),
-        eq(schema.balls.innings, ball.innings),
-        sql`${schema.balls.seq} <= ${ball.seq}`
-      ))
-      .orderBy(schema.balls.seq);
-
-    const transformedBalls: Ball[] = allBallsUpToSeq.map(b => ({
-      id: b.id,
-      matchId: b.matchId,
-      seq: b.seq,
-      cycle: b.cycle,
-      innings: b.innings as 1 | 2,
-      over: b.over,
-      ballInOver: b.ballInOver,
-      batter: b.batter,
-      bowler: b.bowler,
-      runs: b.runs,
-      extraType: b.extraType as any,
-      extraRuns: b.extraRuns,
-      isLegal: b.isLegal,
-      isWicket: b.isWicket,
-      wicketType: b.wicketType as any,
-      commentary: b.commentary || undefined,
-      createdAt: new Date(b.createdAt),
-    }));
+    transformedBalls.push({
+      id: ball.id,
+      matchId: ball.matchId,
+      seq: ball.seq,
+      cycle: ball.cycle,
+      innings: ball.innings as 1 | 2,
+      over: ball.over,
+      ballInOver: ball.ballInOver,
+      batter: ball.batter,
+      bowler: ball.bowler,
+      runs: ball.runs,
+      extraType: ball.extraType as any,
+      extraRuns: ball.extraRuns,
+      isLegal: ball.isLegal,
+      isWicket: ball.isWicket,
+      wicketType: ball.wicketType as any,
+      commentary: ball.commentary || undefined,
+      createdAt: new Date(ball.createdAt),
+    });
 
     const scoreboard = computeScoreboard(transformedBalls);
 
@@ -181,15 +170,7 @@ async function sendCurrentState(ws: WebSocket, matchId: string) {
 }
 
 export function broadcastToMatch(matchId: string, message: WSMessage) {
-  const matchClients = clients.get(matchId);
-  if (!matchClients) return;
-
-  const data = JSON.stringify(message);
-  for (const ws of matchClients) {
-    if (ws.readyState === WebSocket.OPEN) {
-      ws.send(data);
-    }
-  }
+  broadcastAdapter.publish(matchId, message);
 }
 
 export function broadcastBall(matchId: string, ball: Ball, scoreboard: Scoreboard) {
