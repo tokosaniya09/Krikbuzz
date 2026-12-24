@@ -17,6 +17,16 @@ export interface BroadcastAdapter {
   publish(matchId: string, message: WSMessage): void;
   /** Number of connected clients for a match (observability / health checks). */
   getClientCount(matchId: string): number;
+  /** Mark a client as being in replay mode. */
+  setReplayingClient(ws: WebSocket): void;
+  /** Remove a client from replay mode. */
+  removeReplayingClient(ws: WebSocket): void;
+  /** Check if a client is in replay mode. */
+  isReplayingClient(ws: WebSocket): boolean;
+  /** Buffer a message for a client instead of sending immediately. */
+  bufferMessage(ws: WebSocket, message: WSMessage): void;
+  /** Flush buffered messages for a client. */
+  flushBufferedMessages(ws: WebSocket): void;
 }
 
 /**
@@ -25,6 +35,10 @@ export interface BroadcastAdapter {
  */
 export class InMemoryBroadcastAdapter implements BroadcastAdapter {
   private clients = new Map<string, Set<WebSocket>>();
+  /** Clients currently in replay mode — their live balls must be buffered. */
+  private replayingClients = new Set<WebSocket>();
+  /** Buffered messages per replaying client, kept in seq order. */
+  private bufferedMessages = new Map<WebSocket, WSMessage[]>();
 
   addClient(matchId: string, ws: WebSocket): void {
     let set = this.clients.get(matchId);
@@ -39,9 +53,61 @@ export class InMemoryBroadcastAdapter implements BroadcastAdapter {
     const set = this.clients.get(matchId);
     if (set) {
       set.delete(ws);
-      if (set.size === 0) {
-        this.clients.delete(matchId);
+      // Remove from replaying set if the client disconnects
+      this.replayingClients.delete(ws);
+      // Flush and clear buffered messages on disconnect
+      this.flushBufferedMessages(ws);
+    }
+  }
+
+  /**
+   * Mark a client as being in replay mode.
+   * While replay is in progress, live balls for this client will be buffered
+   * instead of sent immediately, and flushed after replay completes.
+   */
+  setReplayingClient(ws: WebSocket): void {
+    this.replayingClients.add(ws);
+    this.bufferedMessages.set(ws, []);
+  }
+
+  /**
+   * Remove a client from replay mode.
+   * After removal, the client receives live balls normally.
+   */
+  removeReplayingClient(ws: WebSocket): void {
+    this.replayingClients.delete(ws);
+    this.bufferedMessages.delete(ws);
+  }
+
+  /**
+   * Check if a client is currently in replay mode.
+   */
+  isReplayingClient(ws: WebSocket): boolean {
+    return this.replayingClients.has(ws);
+  }
+
+  /**
+   * Buffer a message for a replaying client instead of sending immediately.
+   * The message will be flushed after replay completes.
+   */
+  bufferMessage(ws: WebSocket, message: WSMessage): void {
+    const buffer = this.bufferedMessages.get(ws);
+    if (buffer) {
+      buffer.push(message);
+    }
+  }
+
+  /**
+   * Flush all buffered messages for a client in order, then clear the buffer.
+   */
+  flushBufferedMessages(ws: WebSocket): void {
+    const buffer = this.bufferedMessages.get(ws);
+    if (buffer) {
+      const data = JSON.stringify(buffer);
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(data);
       }
+      this.bufferedMessages.delete(ws);
     }
   }
 
@@ -52,13 +118,14 @@ export class InMemoryBroadcastAdapter implements BroadcastAdapter {
     const data = JSON.stringify(message);
     for (const ws of set) {
       if (ws.readyState === WebSocket.OPEN) {
-        ws.send(data);
+        if (this.isReplayingClient(ws)) {
+          // Buffer the message for later replay flush
+          this.bufferMessage(ws, message);
+        } else {
+          ws.send(data);
+        }
       }
     }
-  }
-
-  getClientCount(matchId: string): number {
-    return this.clients.get(matchId)?.size ?? 0;
   }
 }
 

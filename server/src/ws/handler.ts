@@ -20,9 +20,6 @@ export function setupWebSocketServer(server: any) {
     }
   });
 
-  // Track which clients are currently in replay mode (receiving missed balls)
-  const replayingClients = new Set<WebSocket>();
-
   wss.on('connection', (ws: WebSocket, request: IncomingMessage, query: any) => {
     const matchId = query.matchId;
     const since = query.since ? parseInt(query.since, 10) : 0;
@@ -39,14 +36,16 @@ export function setupWebSocketServer(server: any) {
 
     // Mark this client as replaying if since > 0
     if (since > 0) {
-      replayingClients.add(ws);
+      broadcastAdapter.setReplayingClient(ws);
     }
 
     // Send missed balls if since provided
     if (since > 0) {
       sendMissedBalls(ws, matchId, since, () => {
         // Replay completed - remove from replaying set
-        replayingClients.delete(ws);
+        broadcastAdapter.removeReplayingClient(ws);
+        // Flush any buffered live events
+        broadcastAdapter.flushBufferedMessages(ws);
       });
     } else {
       // No replay needed, send current state immediately
@@ -56,14 +55,14 @@ export function setupWebSocketServer(server: any) {
     ws.on('close', () => {
       broadcastAdapter.removeClient(matchId, ws);
       // Remove from replaying set on disconnect
-      replayingClients.delete(ws);
+      broadcastAdapter.removeReplayingClient(ws);
       console.log(`🔌 Client disconnected from match ${matchId}`);
     });
 
     ws.on('error', (err) => {
       console.error('WebSocket error:', err);
       broadcastAdapter.removeClient(matchId, ws);
-      replayingClients.delete(ws);
+      broadcastAdapter.removeReplayingClient(ws);
     });
   });
 
@@ -71,18 +70,44 @@ export function setupWebSocketServer(server: any) {
 }
 
 async function sendMissedBalls(ws: WebSocket, matchId: string, since: number, onReplayComplete?: () => void) {
-  // Single batched query: fetch all missed balls in one round-trip
-  const balls = await db.select().from(schema.balls)
-    .where(and(eq(schema.balls.matchId, matchId), sql`${schema.balls.seq} > ${since}`))
+  // Fetch ALL balls for this match to compute a correct scoreboard
+  // This ensures the scoreboard reflects the full match state, not just the replay subset
+  const allBalls = await db.select().from(schema.balls)
+    .where(eq(schema.balls.matchId, matchId))
     .orderBy(schema.balls.seq);
 
-  // Accumulate transformed balls incrementally — no N+1 DB queries needed
-  // since balls are already ordered by seq; each iteration just appends
+  // Accumulate transformed balls from the full match history
   const transformedBalls: Ball[] = [];
+  for (const ball of allBalls) {
+    transformedBalls.push({
+      id: ball.id,
+      matchId: ball.matchId,
+      seq: ball.seq,
+      cycle: ball.cycle,
+      innings: ball.innings as 1 | 2,
+      over: ball.over,
+      ballInOver: ball.ballInOver,
+      batter: ball.batter,
+      bowler: ball.bowler,
+      runs: ball.runs,
+      extraType: ball.extraType as any,
+      extraRuns: ball.extraRuns,
+      isLegal: ball.isLegal,
+      isWicket: ball.isWicket,
+      wicketType: ball.wicketType as any,
+      commentary: ball.commentary || undefined,
+      createdAt: new Date(ball.createdAt),
+    });
+  }
+
+  // Now send only the missed balls (seq > since) in ascending order
+  // The scoreboard already reflects the full match state from allBalls above
   let lastSeqSent = since;
 
-  for (const ball of balls) {
-    // Skip any balls with seq <= lastSeqSent to prevent duplicates
+  for (const ball of allBalls) {
+    // Skip balls that are not in the missed range
+    if (ball.seq <= since) continue;
+    // Skip duplicates
     if (ball.seq <= lastSeqSent) continue;
 
     transformedBalls.push({
