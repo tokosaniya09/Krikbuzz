@@ -70,78 +70,92 @@ export function setupWebSocketServer(server: any) {
 }
 
 async function sendMissedBalls(ws: WebSocket, matchId: string, since: number, onReplayComplete?: () => void) {
-  // Fetch ALL balls for this match in ascending sequence order
-  const allBalls = await db.select().from(schema.balls)
-    .where(eq(schema.balls.matchId, matchId))
-    .orderBy(schema.balls.seq);
+  const { WS_REPLAY_CHUNK, WS_REPLAY_MAX } = await import('./broadcast.js');
 
-  // Send missed balls (seq > since) in ascending order.
-  // For each ball's scoreboard, use only balls with seq <= current ball's seq
-  // to represent the match state at that point in time. No double-counting.
-  let lastSeqSent = since;
+  try {
+    // Check if client is too far behind: total missed > MAX or since > newest seq
+    const newestRes = await db.select({ seq: schema.balls.seq }).from(schema.balls)
+      .where(eq(schema.balls.matchId, matchId))
+      .orderBy(sql`${schema.balls.seq} DESC`)
+      .limit(1);
+    const newestSeq = newestRes.length ? newestRes[0].seq : 0;
 
-  for (const ball of allBalls) {
-    // Skip balls that are not in the missed range
-    if (ball.seq <= since) continue;
-    // Skip duplicates
-    if (ball.seq <= lastSeqSent) continue;
-
-    // Compute scoreboard using balls up to and including this ball's seq
-    // This ensures the scoreboard represents the match state at this ball's sequence number
-    const prefixBalls: Ball[] = [];
-    for (const prev of allBalls) {
-      if (prev.seq > ball.seq) break;
-      prefixBalls.push({
-        id: prev.id,
-        matchId: prev.matchId,
-        seq: prev.seq,
-        cycle: prev.cycle,
-        innings: prev.innings as 1 | 2,
-        over: prev.over,
-        ballInOver: prev.ballInOver,
-        batter: prev.batter,
-        bowler: prev.bowler,
-        runs: prev.runs,
-        extraType: prev.extraType as any,
-        extraRuns: prev.extraRuns,
-        isLegal: prev.isLegal,
-        isWicket: prev.isWicket,
-        wicketType: prev.wicketType as any,
-        commentary: prev.commentary || undefined,
-        createdAt: new Date(prev.createdAt),
-      });
+    if (since > newestSeq) {
+      // since is ahead of newest seq → resync
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'resync' }));
+      if (onReplayComplete) onReplayComplete();
+      return;
     }
 
-    const scoreboard = computeScoreboard(prefixBalls);
+    // Count missed
+    const countRes = await db.select({ c: sql<number>`count(*)` }).from(schema.balls)
+      .where(and(eq(schema.balls.matchId, matchId), sql`${schema.balls.seq} > ${since}`));
+    const missedCount = Number(countRes[0]?.c ?? 0);
 
-    const msg: WSBall = {
-      type: 'ball',
-      seq: ball.seq,
-      cycle: ball.cycle,
-      innings: ball.innings as 1 | 2,
-      over: ball.over,
-      ballInOver: ball.ballInOver,
-      batter: ball.batter,
-      bowler: ball.bowler,
-      runs: ball.runs,
-      extraType: ball.extraType as any,
-      extraRuns: ball.extraRuns,
-      isLegal: ball.isLegal,
-      isWicket: ball.isWicket,
-      wicketType: ball.wicketType as any,
-      scoreboard,
-    };
-    // Only send if socket is open
-    if (ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify(msg));
+    if (missedCount > WS_REPLAY_MAX) {
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'resync' }));
+      if (onReplayComplete) onReplayComplete();
+      return;
     }
 
-    lastSeqSent = ball.seq;
-  }
+    // Chunked replay
+    let lastSent = since;
+    // Rolling accumulation for scoreboard (per cycle+innings)
+    let accum: Ball[] = [];
+    let accumCycle = -1;
+    let accumInnings = -1;
 
-  // Replay completed - notify caller
-  if (onReplayComplete) {
-    onReplayComplete();
+    let caughtUp = false;
+    while (!caughtUp) {
+      const chunk = await db.select().from(schema.balls)
+        .where(and(eq(schema.balls.matchId, matchId), sql`${schema.balls.seq} > ${lastSent}`))
+        .orderBy(schema.balls.seq)
+        .limit(WS_REPLAY_CHUNK);
+
+      if (chunk.length === 0) { caughtUp = true; break; }
+
+      for (const ball of chunk) {
+        if (ball.seq <= lastSent) continue; // skip dup
+
+        // Reset accumulator on cycle/innings change
+        if (ball.cycle !== accumCycle || ball.innings !== accumInnings) {
+          accum = [];
+          accumCycle = ball.cycle;
+          accumInnings = ball.innings;
+        }
+        accum.push({
+          id: ball.id, matchId: ball.matchId, seq: ball.seq, cycle: ball.cycle,
+          innings: ball.innings as 1 | 2, over: ball.over, ballInOver: ball.ballInOver,
+          batter: ball.batter, bowler: ball.bowler, runs: ball.runs,
+          extraType: ball.extraType as any, extraRuns: ball.extraRuns, isLegal: ball.isLegal,
+          isWicket: ball.isWicket, wicketType: ball.wicketType as any,
+          commentary: ball.commentary || undefined, createdAt: new Date(ball.createdAt),
+        });
+
+        const scoreboard = computeScoreboard(accum);
+
+        const msg: WSBall = {
+          type: 'ball', seq: ball.seq, cycle: ball.cycle, innings: ball.innings as 1 | 2,
+          over: ball.over, ballInOver: ball.ballInOver, batter: ball.batter, bowler: ball.bowler,
+          runs: ball.runs, extraType: ball.extraType as any, extraRuns: ball.extraRuns,
+          isLegal: ball.isLegal, isWicket: ball.isWicket, wicketType: ball.wicketType as any,
+          scoreboard,
+        };
+        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+        lastSent = ball.seq;
+      }
+
+      if (chunk.length < WS_REPLAY_CHUNK) caughtUp = true;
+    }
+
+    if (onReplayComplete) onReplayComplete();
+  } catch (err) {
+    console.error('[ws] sendMissedBalls failed:', err);
+    // Clean up replay state
+    const { broadcastAdapter } = await import('./broadcast.js');
+    const info = broadcastAdapter.findClient(ws);
+    if (info) info.isReplaying = false;
+    try { ws.close(1011, 'replay error'); } catch { /* ignore */ }
   }
 }
 
