@@ -1,7 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { env } from '../utils/env.js';
-import { User } from '@krikbuzz/shared';
 
 // Token payload stored in JWT (createdAt is ISO string in token)
 interface TokenPayload {

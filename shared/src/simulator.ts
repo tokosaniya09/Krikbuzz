@@ -611,3 +611,4 @@ export function getBucketFromRuns(runs: number): '0-5' | '6-10' | '11+' {
   if (runs <= 10) return '6-10';
   return '11+';
 }
+

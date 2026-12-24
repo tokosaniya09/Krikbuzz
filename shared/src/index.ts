@@ -106,6 +106,8 @@ export type WSMessage =
   | WSCommentary
   | WSOverStart
   | WSOverEnd
+  | WSInningsEnd
+  | WSCycleStart
   | WSChat
   | WSLeaderboardUpdate
   | WSError
@@ -151,6 +153,21 @@ export interface WSOverEnd {
   over: number;
   actualBucket: Bucket;
   runs: number;
+}
+
+export interface WSInningsEnd {
+  type: 'innings_end';
+  matchId: string;
+  winner: 'innings' | 'match' | null;
+  scoreboard: Scoreboard;
+}
+
+export interface WSCycleStart {
+  type: 'cycle_start';
+  matchId: string;
+  cycle: number;
+  innings: 1 | 2;
+  scoreboard: Scoreboard;
 }
 
 export interface WSChat {
@@ -250,6 +267,21 @@ export function calculatePredictionPoints(predicted: Bucket, actual: Bucket): nu
   if (predicted === actual) return 10;
   if (areNeighbourBuckets(predicted, actual)) return 3;
   return 0;
+}
+
+/**
+ * Score all predictions for an over against the actual bucket.
+ * 10 points for exact bucket match, 3 for a neighbouring bucket,
+ * 0 otherwise. 0-5 and 11+ are NOT neighbours.
+ */
+export function scoreOverPredictions(
+  predictions: { id: string; bucket: Bucket }[],
+  actualBucket: Bucket
+): { id: string; points: number }[] {
+  return predictions.map((pred) => {
+    const points = calculatePredictionPoints(pred.bucket, actualBucket);
+    return { id: pred.id, points };
+  });
 }
 
 export function formatOvers(legalBalls: number): string {

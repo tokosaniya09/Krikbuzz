@@ -3,7 +3,7 @@ import { IncomingMessage } from 'http';
 import { parse } from 'url';
 import { db, schema } from '../db/index.js';
 import { eq, and, sql } from 'drizzle-orm';
-import { WSMessage, WSBall, Scoreboard, Ball, computeScoreboard } from '@krikbuzz/shared';
+import { WSMessage, WSBall, Scoreboard, Ball, computeScoreboard, WSInningsEnd, WSCycleStart } from '@krikbuzz/shared';
 
 // Track connected clients per match
 const clients = new Map<string, Set<WebSocket>>();
@@ -218,13 +218,25 @@ export function broadcastCommentary(matchId: string, seq: number, text: string) 
   broadcastToMatch(matchId, msg);
 }
 
-export function broadcastOverStart(matchId: string, cycle: number, innings: 1 | 2, over: number, openForPredictions: number) {
-  const msg = { type: 'over_start', cycle, innings, over, openForPredictions } as const;
+export function broadcastOverStart(matchId: string, cycle: number, innings: 1 | 2, over: number, openForPredictions: number, scoreboard: Scoreboard) {
+  const msg = { type: 'over_start', cycle, innings, over, openForPredictions, scoreboard } as const;
   broadcastToMatch(matchId, msg);
 }
 
 export function broadcastOverEnd(matchId: string, cycle: number, innings: 1 | 2, over: number, actualBucket: '0-5' | '6-10' | '11+', runs: number) {
   const msg = { type: 'over_end', cycle, innings, over, actualBucket, runs } as const;
+  broadcastToMatch(matchId, msg);
+}
+
+/** Broadcast an innings-end event with scoreboard */
+export function broadcastInningsEnd(matchId: string, winner: 'innings' | 'match' | null, scoreboard: Scoreboard) {
+  const msg = { type: 'innings_end', matchId, winner, scoreboard } as const;
+  broadcastToMatch(matchId, msg);
+}
+
+/** Broadcast a cycle-start event with scoreboard */
+export function broadcastCycleStart(matchId: string, cycle: number, innings: 1 | 2, scoreboard: Scoreboard) {
+  const msg = { type: 'cycle_start', matchId, cycle, innings, scoreboard } as const;
   broadcastToMatch(matchId, msg);
 }
 
