@@ -85,6 +85,8 @@ export class Simulator {
   private client: PoolClient | null = null;
   private timerId: ReturnType<typeof setTimeout> | null = null;
   private running = false;
+  private paused = false;
+  private autoResumeTimerId: ReturnType<typeof setTimeout> | null = null;
   private currentTickPromise: Promise<void> | null = null;
   private matchId: string;
   private state: MatchState;
@@ -192,16 +194,39 @@ export class Simulator {
 
   /** Pause the current tick loop (resume after SIM_MAX_PAUSE_MS default 60s). */
   pause(): void {
+    if (!this.running || this.paused) return;
+    this.paused = true;
     if (this.timerId !== null) {
       clearTimeout(this.timerId);
       this.timerId = null;
     }
+    if (this.autoResumeTimerId !== null) {
+      clearTimeout(this.autoResumeTimerId);
+      this.autoResumeTimerId = null;
+    }
+    const maxPause = parseInt(process.env.SIM_MAX_PAUSE_MS || '60000', 10);
+    this.autoResumeTimerId = setTimeout(() => {
+      this.autoResumeTimerId = null;
+      if (this.paused) {
+        this.resume();
+      }
+    }, maxPause);
   }
 
   /** Resume after a pause — clears the pause flag. */
   resume(): void {
-    if (!this.running) return;
+    if (!this.running || !this.paused) return;
+    this.paused = false;
+    if (this.autoResumeTimerId !== null) {
+      clearTimeout(this.autoResumeTimerId);
+      this.autoResumeTimerId = null;
+    }
     this.scheduleNext();
+  }
+
+  /** Whether the simulator is currently paused. */
+  isPaused(): boolean {
+    return this.paused;
   }
 
   /** Request that the next ball be generated immediately (for testing). */
@@ -328,7 +353,13 @@ export class Simulator {
 
   /** Drift-corrected scheduled next-tick. */
   private scheduleNext(delayMs = 2500): void {
-    if (!this.running) return;
+    if (!this.running || this.paused) return;
+
+    // Clear any existing timer to ensure only one tick loop exists
+    if (this.timerId !== null) {
+      clearTimeout(this.timerId);
+      this.timerId = null;
+    }
 
     const now = Date.now();
     let nextDelay: number;

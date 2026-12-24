@@ -1,6 +1,6 @@
-import { MatchState, GeneratedBall, WicketType, DeliveryOdds, createInitialState, deriveState, generateNextBall, startNextCycle, DELIVERY_ODDS, WICKET_DISTRIBUTION } from './simulator.js';
+import { MatchState, GeneratedBall, WicketType, DeliveryOdds, createInitialState, deriveState, generateNextBall, startNextCycle, DELIVERY_ODDS, WICKET_DISTRIBUTION, getOpenPredictionOver } from './simulator.js';
 export type { MatchState, GeneratedBall, WicketType, DeliveryOdds };
-export { createInitialState, deriveState, generateNextBall, startNextCycle, DELIVERY_ODDS, WICKET_DISTRIBUTION };
+export { createInitialState, deriveState, generateNextBall, startNextCycle, DELIVERY_ODDS, WICKET_DISTRIBUTION, getOpenPredictionOver };
 
 // Shared types and message definitions for Krikbuzz Live
 

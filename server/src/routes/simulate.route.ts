@@ -18,7 +18,7 @@ async function ensureMatch(req: Request, res: Response): Promise<boolean> {
 }
 
 interface SimulateBody {
-  action: 'start' | 'pause' | 'resume' | 'status' | 'stop';
+  action: 'start' | 'pause' | 'resume' | 'status' | 'stop' | 'reset';
 }
 
 router.post('/:id/simulate', authMiddleware, requireAdmin, async (req: Request, res: Response) => {
@@ -84,12 +84,7 @@ router.post('/:id/simulate', authMiddleware, requireAdmin, async (req: Request, 
         return res.json({ matchId, action: 'pause', running: false, paused: true });
       }
       sim.pause();
-      // Auto-resume after SIM_MAX_PAUSE_MS (default 60000)
-      const maxPause = parseInt(process.env.SIM_MAX_PAUSE_MS || '60000', 10);
-      setTimeout(() => {
-        if (sim.isRunning()) sim.resume();
-      }, maxPause);
-      return res.json({ matchId, action: 'pause', running: sim.isRunning(), paused: true });
+      return res.json({ matchId, action: 'pause', running: sim.isRunning(), paused: sim.isPaused() });
     }
 
     case 'resume': {
@@ -97,7 +92,7 @@ router.post('/:id/simulate', authMiddleware, requireAdmin, async (req: Request, 
         return res.json({ matchId, action: 'resume', running: false, paused: false });
       }
       sim.resume();
-      return res.json({ matchId, action: 'resume', running: sim.isRunning(), paused: false });
+      return res.json({ matchId, action: 'resume', running: sim.isRunning(), paused: sim.isPaused() });
     }
 
     case 'status': {
