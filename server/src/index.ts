@@ -13,7 +13,7 @@ const app = express();
 const httpServer = createServer(app);
 
 // Simulator setup
-const DEMO_MATCH_ID = 'demo-match';
+const DEMO_MATCH_ID = 'demo';
 const simulator = new Simulator(DEMO_MATCH_ID);
 
 // Wire simulator events to WebSocket broadcasts

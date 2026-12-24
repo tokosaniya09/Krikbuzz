@@ -20,6 +20,9 @@ export function setupWebSocketServer(server: any) {
     }
   });
 
+  // Track which clients are currently in replay mode (receiving missed balls)
+  const replayingClients = new Set<WebSocket>();
+
   wss.on('connection', (ws: WebSocket, request: IncomingMessage, query: any) => {
     const matchId = query.matchId;
     const since = query.since ? parseInt(query.since, 10) : 0;
@@ -34,29 +37,40 @@ export function setupWebSocketServer(server: any) {
 
     console.log(`🔌 Client connected to match ${matchId} (since=${since})`);
 
-    // Send missed balls if since provided
+    // Mark this client as replaying if since > 0
     if (since > 0) {
-      sendMissedBalls(ws, matchId, since);
+      replayingClients.add(ws);
     }
 
-    // Send current state
-    sendCurrentState(ws, matchId);
+    // Send missed balls if since provided
+    if (since > 0) {
+      sendMissedBalls(ws, matchId, since, () => {
+        // Replay completed - remove from replaying set
+        replayingClients.delete(ws);
+      });
+    } else {
+      // No replay needed, send current state immediately
+      sendCurrentState(ws, matchId);
+    }
 
     ws.on('close', () => {
       broadcastAdapter.removeClient(matchId, ws);
+      // Remove from replaying set on disconnect
+      replayingClients.delete(ws);
       console.log(`🔌 Client disconnected from match ${matchId}`);
     });
 
     ws.on('error', (err) => {
       console.error('WebSocket error:', err);
       broadcastAdapter.removeClient(matchId, ws);
+      replayingClients.delete(ws);
     });
   });
 
   return wss;
 }
 
-async function sendMissedBalls(ws: WebSocket, matchId: string, since: number) {
+async function sendMissedBalls(ws: WebSocket, matchId: string, since: number, onReplayComplete?: () => void) {
   // Single batched query: fetch all missed balls in one round-trip
   const balls = await db.select().from(schema.balls)
     .where(and(eq(schema.balls.matchId, matchId), sql`${schema.balls.seq} > ${since}`))
@@ -65,7 +79,12 @@ async function sendMissedBalls(ws: WebSocket, matchId: string, since: number) {
   // Accumulate transformed balls incrementally — no N+1 DB queries needed
   // since balls are already ordered by seq; each iteration just appends
   const transformedBalls: Ball[] = [];
+  let lastSeqSent = since;
+
   for (const ball of balls) {
+    // Skip any balls with seq <= lastSeqSent to prevent duplicates
+    if (ball.seq <= lastSeqSent) continue;
+
     transformedBalls.push({
       id: ball.id,
       matchId: ball.matchId,
@@ -86,6 +105,8 @@ async function sendMissedBalls(ws: WebSocket, matchId: string, since: number) {
       createdAt: new Date(ball.createdAt),
     });
 
+    lastSeqSent = ball.seq;
+
     const scoreboard = computeScoreboard(transformedBalls);
 
     const msg: WSBall = {
@@ -105,9 +126,15 @@ async function sendMissedBalls(ws: WebSocket, matchId: string, since: number) {
       wicketType: ball.wicketType as any,
       scoreboard,
     };
+    // Only send if socket is open
     if (ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify(msg));
     }
+  }
+
+  // Replay completed - notify caller
+  if (onReplayComplete) {
+    onReplayComplete();
   }
 }
 
