@@ -40,7 +40,12 @@ async function createUser(userData: typeof TEST_USER, role: 'fan' | 'admin' = 'f
     passwordHash,
     name: userData.name,
     role,
-  }).returning();
+  }).onConflictDoNothing().returning();
+  // If user already exists (conflict), select them instead
+  if (!user) {
+    const [existing] = await db.select().from(schema.users).where(eq(schema.users.email, userData.email)).limit(1);
+    return existing!;
+  }
   return user;
 }
 
