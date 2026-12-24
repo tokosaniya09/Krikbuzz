@@ -30,7 +30,7 @@ export const WICKET_DISTRIBUTION = {
   hit_wicket: 0.01,
 } as const;
 
-export const WICKET_TYPES = ['bowled', 'caught', 'lbw', 'stumped', 'hit_wicket', 'run_out'] as const;
+export const WICKET_TYPES = ['bowled', 'caught', 'lbw', 'stumped', 'hit_wicket', 'run_out', 'obstructing'] as const;
 export type WicketType = (typeof WICKET_TYPES)[number];
 
 // Match format constants

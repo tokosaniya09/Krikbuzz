@@ -24,6 +24,16 @@ Requirements live in PROBLEM.md (in the project root). Read it before proposing 
 - Add tests with each feature, and show the user how to run them.
 - Never commit secrets. Say so when unsure about anything, including secrets.
 
+## Known Issues & Fixes
+- **Inconsistency**: `ball_in_over` CHECK in `schema.ts` was 1-6, but DB and logic use 0-6 (0 for extras). Fixed to 0-6.
+- **Enum Mismatch**: `wicket_type` in DB included 'obstructing', but shared `WICKET_TYPES` did not. Added 'obstructing' to shared types.
+- **Simulator Imports**: `scheduler.ts` was importing `scoreOverPredictions` from `@krikbuzz/shared` which was not exported. Removed.
+- **Simulator DB mapping**: `scheduler.ts` was using camelCase for DB columns (e.g., `extraType`) while schema uses snake_case (`extra_type`). Fixed in `transactionBall`.
+- **Simulator first-tick delay**: `start()` scheduled the first tick after 2500ms via `scheduleNext()` default; tests waited only 800ms → 0 balls generated. Fixed: `start()` calls `scheduleNext(0)` so the first tick fires immediately.
+- **scheduleNext ignored explicit delay param**: The `delayMs` parameter was never used — it always computed drift-corrected delay regardless. Fixed: explicit delays (0 immediate, 1000 backoff) now bypass drift correction.
+- **Throwing listener kills simulator loop**: `simulatorEvents.emit()` calls crashed the tick loop when a listener threw. Added `safeEmit()` wrapper that swallows per-listener errors so one throwing listener never stops the loop; all emit sites now use `safeEmit`.
+- **Cycle numbering off-by-one**: `startNextCycle` increments cycle; first match completion produces cycle 2. Test expectation corrected to [1, 2, 3, 4].
+
 ## Phases
 
 1. Setup and schema

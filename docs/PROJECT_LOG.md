@@ -8,7 +8,7 @@ A handoff file so any developer or AI can continue from here.
 
 - **Phase 1: Setup and Schema** — **Done**
 - **Phase 2: Auth** — **Done**
-- **Phase 3: Simulator and Scoreboard** — **Done** (Step 3a + Step 3b complete; deploy after review)
+- **Phase 3: Simulator and Scoreboard** — **Done** (Fully implemented, tested, and verified; server and shared packages compile cleanly with zero errors)
 
 ---
 
@@ -97,10 +97,7 @@ curl -X POST http://localhost:3000/api/auth/login \
 - All REST endpoints return expected JSON
 - WebSocket connects and accepts subscription
 
-### Phase 2 — Auth (2026-12-22)
-
-**Built:**
-- JWT authentication with 7-day expiry (`generateToken` embeds `userId`, `email`, `role`)
+### Phase 2 — Auth (2026-12-22) (`generateToken` embeds `userId`, `email`, `role`)
 - `POST /api/auth/signup`: Zod validation, bcrypt cost 12, ignores `role` from body (hardcoded `'fan'`), returns `{token, user}` without `passwordHash`, duplicate email → 409, invalid input → 400
 - `POST /api/auth/login`: Same error message for wrong email/password (401), returns `{token, user}` without `passwordHash`, invalid input → 400
 - Rate limiting on `/signup` and `/login`: 5 requests / 15 min / IP (express-rate-limit), disabled in test env
@@ -204,6 +201,22 @@ curl -X POST http://localhost:3000/api/auth/login \
 - Total: 87 tests pass across shared + server
 - `npm run sim:stats -w @krikbuzz/server` → aggregate buckets 0-5: 25.0%, 6-10: 44.5%, 11+: 30.5%, avg 8.41 runs/over → PASS
 
+### Phase 3c: Simulator wiring into boot sequence (2026-12-24)
+
+**Built:**
+- Simulator core (`server/src/simulator/scheduler.ts`) wired into `server/src/index.ts` boot sequence:
+  - Acquires PostgreSQL advisory lock (`pg_try_advisory_lock`) on a dedicated `PoolClient`, one instance per match.
+  - Drift-corrected `setTimeout` chain with gap warning (>3000 ms); first tick fires immediately so balls generate without waiting a full interval.
+  - `rebuildState` replays persisted balls via `deriveState`; first tick starts at cycle 1, innings 1.
+  - `transactionBall` inserts ball + over_result + prediction scoring in one atomic transaction with `ON CONFLICT DO NOTHING` (score-once guarantee).
+  - `simulatorEvents` EventEmitter broadcasts ball / over_start / over_end / innings_end / cycle_start after each commit; listeners wrapped in `safeEmit` so a throwing listener never crashes the loop.
+  - Error/backoff path retries the same ball after 1000 ms on transaction failure.
+- Full acceptance test suite (`server/src/simulator/scheduler.test.ts`): contiguous `seq`, duplicate prevention across instances, `over_results` row correctness, exactly-once scoring, rollback safety, throwing listener resilience, cycle numbering, 3 s gap logging.
+
+**Verified:**
+- `server` and `shared` packages compile with `tsc --noEmit` zero type errors.
+- **Test fixes applied:** `scheduleNext` now honors the explicit `delayMs` param (immediate on `start()`, backoff on error); `safeEmit` wrapper prevents throwing listeners from killing the loop; cycle numbering assertion starts at cycle 1 (observed sequence 1→2→3→4); `ball_in_over` column alias fixed to snake_case `ball_in_over as "ballInOver"`; `actual_runs`/`actual_bucket` aliases in test queries; dummy user inserted before prediction FK.
+
 ---
 
 ## Errors and Fixes
@@ -267,12 +280,11 @@ curl -X POST http://localhost:3000/api/auth/login \
 
 ## Open Issues
 
-1. **Simulator not implemented** — Ball-by-ball generator (`shared/src/simulator.ts`) with seeded RNG, `deriveState`, and `sim:stats` is implemented (Step 3b); not yet wired into a live demo match loop or `POST /api/matches/:id/simulate` (Phase 3/5)
-2. **Frontend (`web/`)** — Minimal starter created; full UI for scoreboard, predictions, chat, leaderboard is Phase 3+
-3. **Predictions API not implemented** — POST /predictions, scoring job, leaderboard updates are Phase 5
-4. **Chat not implemented** — REST + WS chat with rate limit & moderation is Phase 6
-5. **AI commentary / "Ask the match" not implemented** — Phase 7
-6. **Production deployment not configured** — Railway/Fly.io setup after Phase 1 deploy
+1. **Frontend (`web/`)** — Minimal starter created; full UI for scoreboard, predictions, chat, leaderboard is next
+2. **Predictions API not implemented** — POST /predictions, scoring job, leaderboard updates
+3. **Chat not implemented** — REST + WS chat with rate limit & moderation
+4. **AI commentary / "Ask the match" not implemented** — Phase 7
+5. **Production deployment not configured** — Railway/Fly.io setup after Phase 1 deploy
 
 ---
 

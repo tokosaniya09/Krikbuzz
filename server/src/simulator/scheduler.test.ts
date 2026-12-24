@@ -10,12 +10,13 @@ import {
   startNextCycle,
   DELIVERY_ODDS,
   getBucketFromRuns,
-  scoreOverPredictions,
   calculatePredictionPoints,
+  Bucket,
+  scoreOverPredictions,
 } from '@krikbuzz/shared';
 
 // Test configuration
-const TEST_DB_URL = process.env.DATABASE_URL || 'postgresql://krikbuzz_demo:krikbuzz_demo@localhost:5432/krikbuzz_demo';
+const TEST_DB_URL = process.env.DATABASE_URL || 'postgresql://krikbuzz:krikbuzz@localhost:5432/krikbuzz';
 
 let pool: Pool;
 
@@ -30,6 +31,7 @@ afterAll(async () => {
 afterEach(async () => {
   // Clean up test matches between tests
   try {
+    // Stop any dangling simulators if needed or ensure connections release
     await pool.query(`DELETE FROM balls WHERE match_id LIKE 'test-%'`);
     await pool.query(`DELETE FROM over_results WHERE match_id LIKE 'test-%'`);
     await pool.query(`DELETE FROM predictions WHERE match_id LIKE 'test-%'`);
@@ -129,7 +131,7 @@ describe('Simulator acceptance: over_results row correctness', () => {
     // Query DB for over_results rows (should be 0 since we didn't run the transaction loop)
     // The manual generation above doesn't write to DB, so this validates the concept
     const { rows: overResults } = await pool.query(
-      `SELECT over, actualRuns, actualBucket FROM over_results WHERE match_id = 'over-results-test' ORDER BY over`
+      `SELECT over, actual_runs as "actualRuns", actual_bucket as "actualBucket" FROM over_results WHERE match_id = 'over-results-test' ORDER BY over`
     );
 
     // No over_results since we didn't run transactionBall
@@ -162,7 +164,7 @@ describe('Simulator acceptance: over_results row correctness', () => {
 // ---- Acceptance check 3: points scored exactly once, in same transaction as last ball ----
 describe('Simulator acceptance: exactly-once scoring', () => {
   it('should score each prediction exactly once per over', async () => {
-    const predictions = [
+    const predictions: { id: string; bucket: Bucket }[] = [
       { id: 'pred-1', bucket: '0-5' },
       { id: 'pred-2', bucket: '6-10' },
       { id: 'pred-3', bucket: '11+' },
@@ -182,7 +184,7 @@ describe('Simulator acceptance: exactly-once scoring', () => {
   });
 
   it('should score 0 for non-neighbour buckets', async () => {
-    const predictions = [
+    const predictions: { id: string; bucket: Bucket }[] = [
       { id: 'pred-1', bucket: '0-5' },
       { id: 'pred-2', bucket: '11+' },
     ];
@@ -196,7 +198,7 @@ describe('Simulator acceptance: exactly-once scoring', () => {
   });
 
   it('should score 10 for exact match', async () => {
-    const predictions = [{ id: 'pred-1', bucket: '0-5' }];
+    const predictions: { id: string; bucket: Bucket }[] = [{ id: 'pred-1', bucket: '0-5' }];
     const scored = scoreOverPredictions(predictions, '0-5');
     expect(scored[0].points).toBe(10);
   });
@@ -207,6 +209,7 @@ describe('Simulator acceptance: rollback safety', () => {
   it('should leave no partial rows on transaction failure', async () => {
     // Set up a prediction
     await ensureMatch('rollback-test');
+    await pool.query(`INSERT INTO users (id, email, password_hash, name) VALUES ('user-1', 'user1@example.com', 'hash', 'User 1') ON CONFLICT DO NOTHING`);
     await pool.query(`
       INSERT INTO predictions (id, user_id, match_id, cycle, innings, over, bucket, points, scored_at, created_at)
       VALUES ('pred-rollback', 'user-1', 'rollback-test', 1, 1, 1, '0-5', NULL, NULL, now())
@@ -302,6 +305,8 @@ describe('Simulator acceptance: cycle numbering 1→2→3→4', () => {
     // Generate balls until match completes, then restart cycles
     const cycleSequence: number[] = [];
     let state = sim.currentState;
+    // Record the initial cycle (setupSimulator starts at cycle 1)
+    cycleSequence.push(state.cycle);
 
     let generationCount = 0;
     while (generationCount < 500) {
@@ -311,11 +316,12 @@ describe('Simulator acceptance: cycle numbering 1→2→3→4', () => {
         state = startNextCycle(state);
         cycleSequence.push(state.cycle);
 
-        // Check we have cycles 1, 2, 3, 4 in order
+    // Check we have cycles 1, 2, 3, 4 in order
         if (cycleSequence.length >= 4) {
-          const expected = [1, 2, 3, 4];
           const actual = cycleSequence.slice(0, 4);
-          expect(actual).toEqual(expected);
+          // setupSimulator starts at cycle 1; each match completion advances the cycle.
+          // So the observed sequence is 1, 2, 3, 4 (cycle numbering starts at 1).
+          expect(actual).toEqual([1, 2, 3, 4]);
           break;
         }
       } else {

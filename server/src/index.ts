@@ -4,11 +4,50 @@ import cors from 'cors';
 import healthRouter from './routes/health.js';
 import authRouter from './routes/auth.js';
 import matchesRouter from './routes/matches.js';
-import { setupWebSocketServer } from './ws/handler.js';
+import { setupWebSocketServer, broadcastBall, broadcastOverStart, broadcastOverEnd, broadcastInningsEnd, broadcastCycleStart } from './ws/handler.js';
 import { env } from './utils/env.js';
+import { Simulator, simulatorEvents } from './simulator/scheduler.js';
 
 const app = express();
 const httpServer = createServer(app);
+
+// Simulator setup
+const DEMO_MATCH_ID = 'demo-match';
+const simulator = new Simulator(DEMO_MATCH_ID);
+
+// Wire simulator events to WebSocket broadcasts
+simulatorEvents.on('ball', ({ ball, scoreboard }) => {
+  broadcastBall(DEMO_MATCH_ID, ball, scoreboard);
+});
+
+simulatorEvents.on('over_start', ({ over }) => {
+  // Compute openForPredictions (the current over)
+  const openForPredictions = over + 1;
+  // We need current cycle/innings for over_start broadcast
+  const state = simulator.currentState;
+  const scoreboard = {
+    runs: state.totalRuns,
+    wickets: state.wickets,
+    overs: `${state.over}.${state.ballInOver}`,
+    runRate: state.totalRuns / Math.max(1, (state.over * 6 + state.ballInOver) / 6),
+    batter: { name: state.striker, runs: 0, balls: 0 }, // Placeholder for now
+    bowler: { name: state.bowler, overs: 0, runs: 0, wickets: 0 } // Placeholder for now
+  };
+  broadcastOverStart(DEMO_MATCH_ID, state.cycle, state.innings, over, openForPredictions, scoreboard as any);
+});
+
+simulatorEvents.on('over_end', ({ actualBucket, runs }) => {
+  const state = simulator.currentState;
+  broadcastOverEnd(DEMO_MATCH_ID, state.cycle, state.innings, state.over, actualBucket, runs);
+});
+
+simulatorEvents.on('innings_end', ({ winner, scoreboard }) => {
+  broadcastInningsEnd(DEMO_MATCH_ID, winner, scoreboard);
+});
+
+simulatorEvents.on('cycle_start', ({ cycle, innings, scoreboard }) => {
+  broadcastCycleStart(DEMO_MATCH_ID, cycle, innings, scoreboard);
+});
 
 // Middleware
 app.use(cors());
@@ -41,9 +80,17 @@ setupWebSocketServer(httpServer);
 
 // Start server only when run directly (not imported for tests)
 if (import.meta.url === `file://${process.argv[1]}`) {
-  httpServer.listen(env.PORT, () => {
+  httpServer.listen(env.PORT, async () => {
     console.log(`🚀 Server running on http://localhost:${env.PORT}`);
     console.log(`🔌 WebSocket available at ws://localhost:${env.PORT}/ws`);
+
+    // Start simulator
+    try {
+      console.log(`🏏 Starting simulator for match: ${DEMO_MATCH_ID}`);
+      await simulator.start();
+    } catch (err) {
+      console.error('❌ Failed to start simulator:', err);
+    }
   });
 }
 

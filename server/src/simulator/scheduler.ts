@@ -10,11 +10,10 @@ import {
   startNextCycle,
   DELIVERY_ODDS,
   getBucketFromRuns,
-  scoreOverPredictions,
+  Ball,
 } from '@krikbuzz/shared';
 import { pool } from '../db/index.js';
-import { computeScoreboard } from '../shared/scoreboard.js';
-import { WSBall, WSOverStart, WSOverEnd, WSInningsEnd, WSCycleStart, Scoreboard } from '@krikbuzz/shared';
+import { WSBall, WSOverStart, WSOverEnd, WSInningsEnd, WSCycleStart, Scoreboard, computeScoreboard } from '@krikbuzz/shared';
 
 // ---------------------------------------------------------------------------
 // Event emitter: emitted AFTER each DB commit so listeners cannot stop the loop
@@ -25,7 +24,7 @@ const simulatorEvents = new EventEmitter();
 export { simulatorEvents };
 
 /** Fired after a ball is committed to DB. Payload: { ball, scoreboard } */
-simulatorEvents.on('ball', async (payload: { ball: GeneratedBall; scoreboard: Scoreboard }) => {
+simulatorEvents.on('ball', async (payload: { ball: Ball; scoreboard: Scoreboard }) => {
   // Intentionally not awaited / not throwing-aware at this level;
   // each listener wraps its own try/catch.
 });
@@ -55,6 +54,21 @@ simulatorEvents.on('over_start', async (payload: { over: number }) => {
 });
 
 /**
+ * Emit an event but swallow per-listener errors so a throwing listener
+ * never stops the simulator loop.
+ */
+function safeEmit(event: string | symbol, ...args: unknown[]): void {
+  const listeners = simulatorEvents.listeners(event);
+  for (const listener of listeners) {
+    try {
+      (listener as (...a: unknown[]) => unknown)(...args);
+    } catch (_e) {
+      // Listener error — do not crash the simulator loop
+    }
+  }
+}
+
+/**
  * Simulator — one long-lived loop that generates one ball per
  * BALL_INTERVAL_MS (default 2500 ms) while holding a PostgreSQL
  * advisory lock.  Only one instance may generate at a time.
@@ -71,6 +85,7 @@ export class Simulator {
   private running = false;
   private matchId: string;
   private state: MatchState;
+  private cycleBalls: Ball[] = []; // Track balls in current cycle for scoreboard
   private lastTarget = Date.now();
 
   constructor(matchId: string) {
@@ -95,8 +110,9 @@ export class Simulator {
     // 2. Rebuild state from DB
     await this.rebuildState();
 
-    // 3. Start the drift-corrected loop
-    this.scheduleNext();
+    // 3. Start the drift-corrected loop — first tick fires immediately so
+    //    the first ball is generated without waiting a full interval.
+    this.scheduleNext(0);
   }
 
   /** Stop the simulator: unlock, release client, clear timer. */
@@ -148,7 +164,7 @@ export class Simulator {
 
     const lockAcquired = await newClient.query<
       { acquired: boolean }
-    >(`SELECT pg_try_advisory_lock(hashtext('krikbuzz-simulator-${this.matchId}')::bigint)`);
+    >(`SELECT pg_try_advisory_lock(hashtext('krikbuzz-simulator-${this.matchId}')::bigint) as acquired`);
 
     if (!lockAcquired.rows[0].acquired) {
       // Another instance holds the lock; release this client and retry later
@@ -165,7 +181,7 @@ export class Simulator {
   private async rebuildState(): Promise<void> {
     // Query the latest ball to determine current cycle/innings
     const latest = await this.client!.query(`
-      SELECT cycle, innings, over, ballInOver, seq, runs, extraRuns, isLegal, isWicket, wicketType, bowler
+      SELECT cycle, innings, over, ball_in_over as "ballInOver", seq, runs, extra_runs as "extraRuns", is_legal as "isLegal", is_wicket as "isWicket", wicket_type as "wicketType", bowler
       FROM balls
       WHERE match_id = $1
       ORDER BY seq DESC
@@ -179,21 +195,16 @@ export class Simulator {
     if (latest.rowCount === 0) {
       // Empty database → start at cycle 1, innings 1
       const initialState = createInitialState(this.matchId, Math.floor(Math.random() * 1000000) + 1);
-      // Persist initial state (0 balls → nothing to persist yet, just start generating)
+      this.cycleBalls = [];
+      const scoreboard = computeScoreboard([]);
+
       // We still need to emit the initial over_start and cycle_start for listeners
-      simulatorEvents.emit('cycle_start', {
+      safeEmit('cycle_start', {
         cycle: initialState.cycle,
         innings: initialState.innings,
-        scoreboard: computeScoreboard({
-          runs: initialState.totalRuns,
-          wickets: initialState.wickets,
-          overs: '0.0',
-          runRate: 0,
-          batter: initialState.striker,
-          bowler: initialState.bowler,
-        }),
+        scoreboard,
       });
-      simulatorEvents.emit('over_start', { over: initialState.over });
+      safeEmit('over_start', { over: initialState.over });
       this.state = initialState;
       return;
     }
@@ -204,13 +215,23 @@ export class Simulator {
 
     // Fetch all balls of the current cycle to rebuild state
     const allCycleBalls = await this.client!.query(`
-      SELECT seq, cycle, innings, over, ballInOver, runs, extraRuns, isLegal, isWicket, wicketType, bowler
+      SELECT id, match_id as "matchId", seq, cycle, innings, over, ball_in_over as "ballInOver",
+             runs, extra_type as "extraType", extra_runs as "extraRuns",
+             is_legal as "isLegal", is_wicket as "isWicket", wicket_type as "wicketType",
+             batter, bowler, created_at as "createdAt", commentary
       FROM balls
       WHERE match_id = $1 AND cycle = $2
       ORDER BY seq
     `, [this.matchId, currentCycle]);
 
-    const ballsData = allCycleBalls.rows;
+    const ballsData = allCycleBalls.rows.map((b: any) => ({
+      ...b,
+      innings: b.innings as 1 | 2,
+      createdAt: new Date(b.createdAt),
+      extraType: b.extraType || 'none',
+    }));
+
+    this.cycleBalls = ballsData;
 
     // Determine targetRuns: if we are about to start innings 2, derive from innings 1 total
     if (currentInnings === 2) {
@@ -221,65 +242,52 @@ export class Simulator {
     }
 
     // Rebuild state via deriveState
-    const lastBall = ballsData[ballsData.length - 1];
     const rebuilt = deriveState(
       this.matchId,
-      ballsData.map((b: any) => ({
-        seq: b.seq,
-        cycle: b.cycle,
-        innings: b.innings as 1 | 2,
-        over: b.over,
-        ballInOver: b.ballInOver,
-        runs: b.runs,
-        extraType: 'none',
-        extraRuns: b.extraRuns || 0,
-        isLegal: b.isLegal,
-        isWicket: b.isWicket,
-        bowler: b.bowler,
-        wicketType: b.wicketType,
-      })),
+      ballsData,
       currentCycle,
-      currentInnings,
+      currentInnings as 1 | 2,
       targetRuns,
       // New random seed per restart
       Math.floor(Math.random() * 1000000) + 1
     );
 
     this.state = rebuilt;
+    const scoreboard = computeScoreboard(ballsData.filter((b: any) => b.innings === rebuilt.innings));
 
     // Emit cycle_start / over_start based on current state
-    simulatorEvents.emit('cycle_start', {
+    safeEmit('cycle_start', {
       cycle: rebuilt.cycle,
       innings: rebuilt.innings,
-      scoreboard: computeScoreboard({
-        runs: rebuilt.totalRuns,
-        wickets: rebuilt.wickets,
-        overs: '0.0',
-        runRate: rebuilt.totalRuns / Math.max(1, (rebuilt.over * 6 + rebuilt.ballInOver)),
-        batter: rebuilt.striker,
-        bowler: rebuilt.bowler,
-      }),
+      scoreboard,
     });
 
-    simulatorEvents.emit('over_start', { over: rebuilt.over });
+    safeEmit('over_start', { over: rebuilt.over });
   }
 
   /** Drift-corrected scheduled next-tick. */
   private scheduleNext(delayMs = 2500): void {
     if (!this.running) return;
 
-    // Drift correction: schedule based on target times, not now()
-    const target = this.lastTarget + 2500;
     const now = Date.now();
-    const nextDelay = Math.max(0, target - now);
+    let nextDelay: number;
 
-    // Log gap warning if we missed the window by > 3 s
-    const gap = now - this.lastTarget;
-    if (gap > 3000) {
-      console.warn(`[Simulator] Gap of ${gap} ms exceeded 3000 ms threshold — possible drift or GC pause`);
+    if (delayMs === 2500) {
+      // Default: drift-corrected interval based on last target
+      const target = this.lastTarget + 2500;
+      nextDelay = Math.max(0, target - now);
+
+      // Log gap warning if we missed the window by > 3 s
+      const gap = now - this.lastTarget;
+      if (gap > 3000) {
+        console.warn(`[Simulator] Gap of ${gap} ms exceeded 3000 ms threshold — possible drift or GC pause`);
+      }
+    } else {
+      // Explicit delay: 0 for immediate (testing), 1000 for backoff on error
+      nextDelay = delayMs;
     }
 
-    this.lastTarget = target; // advance target regardless of whether we waited
+    this.lastTarget = now + nextDelay;
 
     this.timerId = setTimeout(() => this.tick(), nextDelay);
   }
@@ -293,19 +301,15 @@ export class Simulator {
     if (result === null) {
       // Match is complete; start next cycle
       this.state = startNextCycle(this.state);
-      simulatorEvents.emit('cycle_start', {
+      this.cycleBalls = []; // Reset cycle balls for new cycle
+      const scoreboard = computeScoreboard([]);
+
+      safeEmit('cycle_start', {
         cycle: this.state.cycle,
         innings: this.state.innings,
-        scoreboard: computeScoreboard({
-          runs: this.state.totalRuns,
-          wickets: this.state.wickets,
-          overs: '0.0',
-          runRate: 0,
-          batter: this.state.striker,
-          bowler: this.state.bowler,
-        }),
+        scoreboard,
       });
-      // Schedule next tick (could be another cycle start)
+      // Schedule next tick
       this.scheduleNext();
       return;
     }
@@ -323,30 +327,49 @@ export class Simulator {
       return;
     }
 
-    // Transaction committed — now emit events (post-commit)
-    const scoreboard = computeScoreboard({
-      runs: nextState.totalRuns,
-      wickets: nextState.wickets,
-      overs: '0.0',
-      runRate: nextState.totalRuns / Math.max(1, (nextState.over * 6 + nextState.ballInOver)),
-      batter: nextState.striker,
-      bowler: nextState.bowler,
-    });
+    // Transaction committed — now update local ball list and emit events
+    const committedBall: Ball = {
+      id: `${this.matchId}-${ball.seq}`,
+      matchId: this.matchId,
+      seq: ball.seq,
+      cycle: ball.cycle,
+      innings: ball.innings,
+      over: ball.over,
+      ballInOver: ball.ballInOver,
+      batter: ball.batter,
+      bowler: ball.bowler,
+      runs: ball.runs,
+      extraType: ball.extraType,
+      extraRuns: ball.extraRuns,
+      isLegal: ball.isLegal,
+      isWicket: ball.isWicket,
+      wicketType: ball.wicketType,
+      commentary: ball.commentary,
+      createdAt: new Date(),
+    };
+    this.cycleBalls.push(committedBall);
+
+    const scoreboard = computeScoreboard(this.cycleBalls.filter(b => b.innings === nextState.innings));
 
     // Emit post-commit events
-    simulatorEvents.emit('ball', { ball, scoreboard });
+    safeEmit('ball', { ball: committedBall, scoreboard });
 
     // Check if over just ended (6th legal ball)
     if (ball.isLegal && ball.ballInOver >= 6) {
-      const actualRuns = ball.runs + ball.extraRuns; // per-ball, not per-over (computeScoreboard tracks totals)
-      const actualBucket = getBucketFromRuns(ball.runs + ball.extraRuns);
-      simulatorEvents.emit('over_end', { actualBucket, runs: actualRuns, scoreboard });
+      const actualRuns = ball.runs + ball.extraRuns;
+      const actualBucket = getBucketFromRuns(actualRuns);
+      safeEmit('over_end', { actualBucket, runs: actualRuns, scoreboard });
+
+      // Start of next over (unless innings/match ended)
+      if (!nextState.isInningsComplete && !nextState.isMatchComplete) {
+        safeEmit('over_start', { over: nextState.over });
+      }
     }
 
     // Check if innings just ended
     if (nextState.isInningsComplete) {
       const winner: 'innings' | 'match' | null = nextState.innings === 1 ? 'innings' : 'match';
-      simulatorEvents.emit('innings_end', { winner, scoreboard });
+      safeEmit('innings_end', { winner, scoreboard });
     }
 
     // Schedule next tick
@@ -357,72 +380,98 @@ export class Simulator {
   /** One-ball transaction: insert ball, over_results + scoring on 6th legal ball, commit. */
   private async transactionBall(ball: GeneratedBall, nextState: MatchState): Promise<void> {
     const now = new Date();
+    const isSixthLegalBall = ball.isLegal && ball.ballInOver >= 6;
 
-    await this.client!.query(`
-      BEGIN
-      -- Assign seq = max+1 (race-free under advisory lock)
-      DECLARE tmp_seq INTEGER;
-      SELECT COALESCE(MAX(seq), 0) + 1 INTO tmp_seq FROM balls WHERE match_id = $1;
-      INSERT INTO balls (
-        match_id, cycle, innings, over, ball_in_over, seq, runs, extraType, extraRuns,
-        isLegal, isWicket, wicketType, batter, bowler, createdAt
-      ) VALUES (
-        $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15
-      )
-      ON CONFLICT DO NOTHING;
+    try {
+      await this.client!.query('BEGIN');
 
-      -- If this is the 6th legal ball of an over, insert over_results and score predictions
-      IF $16 IS TRUE THEN
-        -- Compute actual runs for this over (sum of runs+extraRuns for all legal balls in this over)
-        DECLARE actual_runs INTEGER;
-        SELECT COALESCE(SUM(runs + extraRuns), 0) INTO actual_runs
-        FROM balls
-        WHERE match_id = $1 AND cycle = $2 AND innings = $3 AND over = $4 AND isLegal = TRUE;
+      // Assign seq = max+1 (race-free under advisory lock)
+      const seqRes = await this.client!.query(`
+        SELECT COALESCE(MAX(seq), 0) + 1 as seq FROM balls WHERE match_id = $1
+      `, [this.matchId]);
+      const nextSeq = seqRes.rows[0].seq;
+      ball.seq = nextSeq; // Update the ball object with the actual sequence
 
-        -- actual bucket
-        DECLARE actual_bucket TEXT;
-        SELECT CASE WHEN actual_runs <= 5 THEN '0-5'
-                     WHEN actual_runs <= 10 THEN '6-10'
-                     ELSE '11+' END INTO actual_bucket;
+      await this.client!.query(`
+        INSERT INTO balls (
+          id, match_id, cycle, innings, over, ball_in_over, seq, runs, extra_type, extra_runs,
+          is_legal, is_wicket, wicket_type, batter, bowler, created_at, commentary
+        ) VALUES (
+          $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17
+        )
+      `, [
+        `${this.matchId}-${nextSeq}`,
+        this.matchId,
+        ball.cycle,
+        ball.innings,
+        ball.over - 1, // Store as 0-based
+        ball.ballInOver,
+        nextSeq,
+        ball.runs,
+        ball.extraType,
+        ball.extraRuns,
+        ball.isLegal,
+        ball.isWicket,
+        ball.wicketType || null,
+        ball.batter,
+        ball.bowler,
+        now,
+        ball.commentary || null,
+      ]);
 
-        -- Insert over_results (unique on match_id, cycle, innings, over); skip if already exists
-        INSERT INTO over_results (match_id, cycle, innings, over, actualRuns, actualBucket, scoredAt)
-        VALUES ($1, $2, $3, $4, actual_runs, actual_bucket, now())
-        ON CONFLICT (match_id, cycle, innings, over) DO NOTHING;
+      if (isSixthLegalBall) {
+        // Compute actual runs for this over
+        const overRes = await this.client!.query(`
+          SELECT COALESCE(SUM(runs + extra_runs), 0) as runs
+          FROM balls
+          WHERE match_id = $1 AND cycle = $2 AND innings = $3 AND over = $4 AND is_legal = TRUE
+        `, [this.matchId, ball.cycle, ball.innings, ball.over - 1]);
 
-        -- Score predictions for this over
-        UPDATE predictions
-        SET points = CASE
-          WHEN actual_bucket = bucket THEN 10
-          WHEN actual_bucket = '0-5' AND bucket = '6-10' THEN 3
-          WHEN actual_bucket = '6-10' AND bucket = '11+' THEN 3
-          ELSE 0
-        END,
-          scored_at = now()
-        WHERE match_id = $1 AND cycle = $2 AND innings = $3 AND over = $4
-          AND points IS NULL;
-      END IF;
+        const actualRuns = parseInt(overRes.rows[0].runs, 10);
+        const actualBucket = getBucketFromRuns(actualRuns);
 
-      COMMIT;
-    `, [
-      this.matchId,
-      this.state.cycle,
-      this.state.innings,
-      this.state.over,
-      ball.isLegal, // boolean flag for "is 6th legal ball"
-      ball.seq,
-      ball.runs,
-      ball.extraType,
-      ball.extraRuns,
-      ball.isLegal,
-      ball.wicketType,
-      ball.batter,
-      ball.bowler,
-      now,
-      ball.isLegal && ball.ballInOver >= 6, // is this the 6th legal ball?
-      this.state.cycle,
-      this.state.innings,
-      this.state.over,
-    ]);
+        // Insert over_results
+        await this.client!.query(`
+          INSERT INTO over_results (id, match_id, cycle, innings, over, actual_runs, actual_bucket, scored_at)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+          ON CONFLICT (match_id, cycle, innings, over) DO NOTHING
+        `, [
+          `${this.matchId}-${ball.cycle}-${ball.innings}-${ball.over - 1}`,
+          this.matchId,
+          ball.cycle,
+          ball.innings,
+          ball.over - 1,
+          actualRuns,
+          actualBucket,
+          now,
+        ]);
+
+        // Score predictions
+        await this.client!.query(`
+          UPDATE predictions
+          SET points = CASE
+            WHEN bucket = $5 THEN 10
+            WHEN ($5 = '0-5' AND bucket = '6-10') OR ($5 = '6-10' AND bucket = '0-5') THEN 3
+            WHEN ($5 = '6-10' AND bucket = '11+') OR ($5 = '11+' AND bucket = '6-10') THEN 3
+            ELSE 0
+          END,
+          scored_at = $6
+          WHERE match_id = $1 AND cycle = $2 AND innings = $3 AND over = $4
+            AND points IS NULL
+        `, [
+          this.matchId,
+          ball.cycle,
+          ball.innings,
+          ball.over - 1,
+          actualBucket,
+          now,
+        ]);
+      }
+
+      await this.client!.query('COMMIT');
+    } catch (err) {
+      await this.client!.query('ROLLBACK');
+      throw err;
+    }
   }
 }
