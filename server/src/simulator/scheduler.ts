@@ -83,10 +83,14 @@ export class Simulator {
   private client: PoolClient | null = null;
   private timerId: ReturnType<typeof setTimeout> | null = null;
   private running = false;
+  private currentTickPromise: Promise<void> | null = null;
   private matchId: string;
   private state: MatchState;
   private cycleBalls: Ball[] = []; // Track balls in current cycle for scoreboard
   private lastTarget = Date.now();
+
+  // Static registry: one simulator per match ID
+  static #simulators = new Map<string, Simulator>();
 
   constructor(matchId: string) {
     this.matchId = matchId;
@@ -99,10 +103,40 @@ export class Simulator {
     return this.state;
   }
 
+  /** Whether the simulator for this match is currently running. */
+  isRunning(): boolean {
+    return this.running;
+  }
+
+  /** Get the simulator instance for a given match ID, if it exists. */
+  static getSimulator(matchId: string): Simulator | undefined {
+    return Simulator.#simulators.get(matchId);
+  }
+
+  /** Register this simulator instance in the static registry. */
+  static register(matchId: string, sim: Simulator): void {
+    Simulator.#simulators.set(matchId, sim);
+  }
+
+  /** Unregister this simulator instance from the static registry. */
+  static unregister(matchId: string): void {
+    Simulator.#simulators.delete(matchId);
+  }
+
+  /** Stop all running simulators (useful for test cleanup / graceful shutdown). */
+  static async stopAll(): Promise<void> {
+    await Promise.all(
+      Array.from(Simulator.#simulators.values()).map((sim) => sim.stop())
+    );
+  }
+
   /** Start the simulator: acquire lock, rebuild state, start loop. */
   async start(): Promise<void> {
     if (this.running) return;
     this.running = true;
+
+    // Register in static registry
+    Simulator.register(this.matchId, this);
 
     // 1. Acquire advisory lock on a dedicated connection
     await this.acquireLock();
@@ -122,6 +156,10 @@ export class Simulator {
       clearTimeout(this.timerId);
       this.timerId = null;
     }
+    // Wait for any in-flight tick to finish before releasing the client
+    if (this.currentTickPromise) {
+      await this.currentTickPromise;
+    }
     if (this.client !== null) {
       try {
         // Advisory lock is session-level, so pg_advisory_unlock is harmless if already released
@@ -136,6 +174,8 @@ export class Simulator {
       }
       this.client = null;
     }
+    // Unregister from static registry
+    Simulator.unregister(this.matchId);
   }
 
   /** Pause the current tick loop (resume after SIM_MAX_PAUSE_MS default 60s). */
@@ -289,7 +329,9 @@ export class Simulator {
 
     this.lastTarget = now + nextDelay;
 
-    this.timerId = setTimeout(() => this.tick(), nextDelay);
+    this.timerId = setTimeout(() => {
+      this.currentTickPromise = this.tick().finally(() => { this.currentTickPromise = null; });
+    }, nextDelay);
   }
 
   /** One tick of the simulator — generate a ball, commit, broadcast. */
