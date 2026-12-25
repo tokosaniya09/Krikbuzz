@@ -257,6 +257,7 @@ export function broadcastBall(matchId: string, ball: Ball, scoreboard: Scoreboar
     isWicket: ball.isWicket,
     wicketType: ball.wicketType,
     scoreboard,
+    createdAt: ball.createdAt,
   };
   broadcastToMatch(matchId, msg);
 }

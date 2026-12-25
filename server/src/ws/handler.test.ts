@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { sendMissedBalls } from './handler';
-import { db } from '../db/index';
-import { broadcastAdapter } from './broadcast';
+import { sendMissedBalls } from './handler.js';
+import { db } from '../db/index.js';
+import { broadcastAdapter } from './broadcast.js';
 import { computeScoreboard, Ball, WSBall } from '@krikbuzz/shared';
 
 // Mock DB and broadcast
@@ -111,7 +111,7 @@ describe('handler replay tests', () => {
 
     const expectedScoreboard = computeScoreboard([
       { ...missedBall, innings: 1, commentary: 'Four!', createdAt: new Date(missedBall.createdAt) }
-    ] as Ball[]);
+    ] as unknown as Ball[]);
 
     expect(sentMsg.type).toBe('ball');
     expect(sentMsg.seq).toBe(15);
