@@ -160,7 +160,7 @@ router.post('/:id/predictions', authMiddleware, async (req: AuthenticatedRequest
   }
   const { innings, over, bucket } = parseResult.data;
   const matchId = req.params.id;
-  const userId = (req as any).user.userId;
+  const userId = req.user!.id;
 
   // Match exists
   const match = await db.select().from(schema.matches).where(eq(schema.matches.id, matchId)).limit(1);
@@ -186,11 +186,16 @@ router.post('/:id/predictions', authMiddleware, async (req: AuthenticatedRequest
     legalBallsInOver = b.ballInOver;
   }
 
-  const openOver = getOpenPredictionOver({
-    matchId,
-    cycle,
-    innings: currentInnings as 1 | 2,
-    over: currentOver - 1,
+  let openOver: { cycle: number; innings: 1 | 2; over: number };
+  if (latestBalls.length === 0) {
+    // Fresh match with no balls: over 1 is open for predictions
+    openOver = { cycle: 1, innings: 1, over: 1 };
+  } else {
+    openOver = getOpenPredictionOver({
+      matchId,
+      cycle,
+      innings: currentInnings as 1 | 2,
+      over: currentOver - 1,
     ballInOver: legalBallsInOver,
     totalRuns: 0,
     wickets: 0,
@@ -204,7 +209,8 @@ router.post('/:id/predictions', authMiddleware, async (req: AuthenticatedRequest
     isInningsComplete: false,
     isMatchComplete: false,
     inningsEndReason: null,
-  });
+    });
+  }
 
   if (openOver.cycle !== cycle || openOver.innings !== innings || openOver.over !== over) {
     return res.status(400).json({ error: { code: 'PREDICTION_CLOSED', message: 'Prediction window is closed for this over' } });
