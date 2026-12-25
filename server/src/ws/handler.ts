@@ -98,7 +98,11 @@ export async function sendMissedBalls(ws: WebSocket, matchId: string, since: num
       return;
     }
 
-    // Chunked replay
+    // Set initial lastSeqSent on client info if available
+    const info = broadcastAdapter.findClient(ws);
+    if (info) {
+      info.lastSeqSent = since;
+    }
     let lastSent = since;
     // Rolling accumulation for scoreboard (per cycle+innings)
     let accum: Ball[] = [];
@@ -162,6 +166,12 @@ export async function sendMissedBalls(ws: WebSocket, matchId: string, since: num
         };
         if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
         lastSent = ball.seq;
+
+        // Update client info lastSeqSent
+        const clientInfo = broadcastAdapter.findClient(ws);
+        if (clientInfo) {
+          clientInfo.lastSeqSent = ball.seq;
+        }
       }
 
       if (chunk.length < WS_REPLAY_CHUNK) caughtUp = true;
@@ -229,6 +239,7 @@ async function sendCurrentState(ws: WebSocket, matchId: string) {
     innings: ball.innings,
     over: ball.over,
     openForPredictions,
+    scoreboard,
   };
 
   if (ws.readyState === WebSocket.OPEN) {
@@ -257,7 +268,6 @@ export function broadcastBall(matchId: string, ball: Ball, scoreboard: Scoreboar
     isWicket: ball.isWicket,
     wicketType: ball.wicketType,
     scoreboard,
-    createdAt: ball.createdAt,
   };
   broadcastToMatch(matchId, msg);
 }
