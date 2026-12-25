@@ -276,6 +276,8 @@ function AuthModal({
   setMode,
   onClose,
   onAuthSuccess,
+  onAuthError,
+  onAuthStart,
   authStatus,
   authError,
 }: {
@@ -283,29 +285,33 @@ function AuthModal({
   mode: AuthMode
   setMode: (m: AuthMode) => void
   onClose: () => void
-  onAuthSuccess: (user: User) => void
+  onAuthSuccess: (user: User, token: string) => void
+  onAuthError: (message: string) => void
+  onAuthStart: () => void
   authStatus: 'idle' | 'submitting' | 'success' | 'error'
   authError: string | null
 }) {
-  if (!isOpen) return null
-
+  // Hooks must come before any early return (React rules of hooks).
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [name, setName] = useState('')
 
+  if (!isOpen) return null
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    onAuthStart()
     try {
       if (mode === 'login') {
-        const { user } = await loginUser(email, password)
-        onAuthSuccess(user)
+        const { token, user } = await loginUser(email, password)
+        onAuthSuccess(user, token)
       } else {
-        const { user } = await signupUser(email, password, name)
-        onAuthSuccess(user)
+        const { token, user } = await signupUser(email, password, name)
+        onAuthSuccess(user, token)
       }
     } catch (err) {
-      // errors are surfaced via authError state in parent
-      console.error(err)
+      const message = err instanceof Error ? err.message : 'Authentication failed'
+      onAuthError(message)
     }
   }
 
@@ -405,6 +411,7 @@ export default function Home() {
   const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lastSeqRef = useRef(0)
   const reconnectAttemptsRef = useRef(0)
+  const historyFetchRef = useRef(false)
 
   // ---------------------------------------------------------------------------
   // Initial load
@@ -429,8 +436,22 @@ export default function Home() {
         if (cancelled) return
         setLeaderboard(leaderboardData.leaderboard)
 
-        // Seed balls from match state if available (fallback: fetch via WS replay)
-        setBalls([])
+        // Fetch initial ball history from the REST endpoint so the dashboard shows
+        // existing balls immediately instead of waiting for the WS replay.
+        if (!historyFetchRef.current) {
+          historyFetchRef.current = true
+          try {
+            const historyData = await fetchBallsSince(0)
+            if (cancelled) return
+            const historyBalls = (historyData.balls || []) as Ball[]
+            if (historyBalls.length > 0) {
+              setBalls(historyBalls.sort((a, b) => a.seq - b.seq))
+              lastSeqRef.current = historyBalls[historyBalls.length - 1].seq
+            }
+          } catch {
+            // Best-effort history; WS replay will catch us up on connect.
+          }
+        }
 
         setError(null)
       } catch (err) {
@@ -452,8 +473,11 @@ export default function Home() {
   const connectWS = useCallback(() => {
     if (wsRef.current?.readyState === WebSocket.OPEN) return
 
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-    const url = `${protocol}//${window.location.host}/ws?matchId=${MATCH_ID}`
+    // Derive WS URL from NEXT_PUBLIC_API_BASE so dev works when Next.js and
+    // Express run on different ports. Strip http(s)://, swap to ws(s)://.
+    const apiBase = API_BASE.replace(/^https?:\/\//, '')
+    const protocol = API_BASE.startsWith('https') ? 'wss:' : 'ws:'
+    const url = `${protocol}//${apiBase}/ws?matchId=${MATCH_ID}`
     setWsStatus('connecting')
 
     const ws = new WebSocket(url)
@@ -466,14 +490,20 @@ export default function Home() {
       if (lastSeqRef.current > 0) {
         fetchBallsSince(lastSeqRef.current)
           .then((data) => {
-            const missed = data.balls || []
+            const missed = (data.balls || []) as Ball[]
             if (missed.length > 0) {
               setBalls((prev) => {
-                const merged = [...prev, ...missed]
+                // Dedup against balls already present (e.g. a live event that
+                // arrived while the initial history request was in flight).
+                const existing = new Set(prev.map((b) => b.seq))
+                const merged = [...prev, ...missed.filter((m) => !existing.has(m.seq))]
                 merged.sort((a, b) => a.seq - b.seq)
                 return merged
               })
-              lastSeqRef.current = missed[missed.length - 1].seq
+              lastSeqRef.current = Math.max(
+                lastSeqRef.current,
+                missed[missed.length - 1].seq
+              )
             }
           })
           .catch(() => {
@@ -622,21 +652,18 @@ export default function Home() {
   // Auth actions
   // ---------------------------------------------------------------------------
 
-  const handleAuthSuccess = useCallback((u: User) => {
+  const handleAuthSuccess = useCallback((u: User, token: string) => {
     setUser(u)
-    setToken(u.id ? localStorage.getItem('kb_token') || '' : '')
+    setToken(token)
     setAuthModalOpen(false)
     setAuthStatus('idle')
     setAuthError(null)
   }, [])
 
-  const handleAuthSubmit = useCallback(
-    async (e: React.FormEvent) => {
-      e.preventDefault()
-      // Handled inside AuthModal via refs; this is a placeholder
-    },
-    []
-  )
+  const handleAuthError = useCallback((message: string) => {
+    setAuthError(message)
+    setAuthStatus('error')
+  }, [])
 
   // ---------------------------------------------------------------------------
   // Render
@@ -723,6 +750,8 @@ export default function Home() {
           setMode={setAuthMode}
           onClose={() => setAuthModalOpen(false)}
           onAuthSuccess={handleAuthSuccess}
+          onAuthError={handleAuthError}
+          onAuthStart={() => setAuthStatus('submitting')}
           authStatus={authStatus}
           authError={authError}
         />
