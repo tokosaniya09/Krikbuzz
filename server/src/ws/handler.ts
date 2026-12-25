@@ -69,7 +69,7 @@ export function setupWebSocketServer(server: any) {
   return wss;
 }
 
-async function sendMissedBalls(ws: WebSocket, matchId: string, since: number, onReplayComplete?: () => void) {
+export async function sendMissedBalls(ws: WebSocket, matchId: string, since: number, onReplayComplete?: () => void) {
   const { WS_REPLAY_CHUNK, WS_REPLAY_MAX } = await import('./broadcast.js');
 
   try {
