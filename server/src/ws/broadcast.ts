@@ -95,6 +95,7 @@ export class BroadcastAdapter {
       }
     }
     info.buffer = [];
+    info.lastSeqSent = lastSent;
     info.isReplaying = false;
   }
 
