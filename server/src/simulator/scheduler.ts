@@ -144,18 +144,19 @@ export class Simulator {
 
     // Register in static registry
     Simulator.register(this.matchId, this);
-    this.running = true;
     this.isAcquiring = true;
 
     try {
       await this.acquireLock(timeoutMs);
     } catch (err) {
-      this.running = false;
       Simulator.unregister(this.matchId);
       throw err;
     } finally {
       this.isAcquiring = false;
     }
+
+    // Lock acquired — only now mark as running
+    this.running = true;
 
     // 2. Rebuild state from DB
     await this.rebuildState();

@@ -40,8 +40,27 @@ router.get('/:id', async (req, res: Response<any | ErrorResponse>) => {
     currentInnings = ball.innings;
     currentOver = ball.over;
     legalBallsInCurrentOver = ball.ballInOver;
-    // Next over is open for predictions (unless innings ended)
-    openForPredictions = currentOver + 1;
+    // Next over is open for predictions (unless innings ended) — wrap at boundaries
+    const openOver = getOpenPredictionOver({
+      matchId: req.params.id,
+      cycle: ball.cycle,
+      innings: ball.innings as 1 | 2,
+      over: ball.over,
+      ballInOver: ball.ballInOver,
+      totalRuns: 0,
+      wickets: 0,
+      rng: {} as any,
+      striker: '',
+      nonStriker: '',
+      nextBatterIndex: 0,
+      bowler: '',
+      lastBowler: null,
+      targetRuns: null,
+      isInningsComplete: false,
+      isMatchComplete: false,
+      inningsEndReason: null,
+    });
+    openForPredictions = openOver.over;
   }
 
   // Calculate scoreboard from balls using shared computeScoreboard
@@ -212,17 +231,22 @@ router.post('/:id/predictions', authMiddleware, async (req: AuthenticatedRequest
     });
   }
 
-  if (openOver.cycle !== cycle || openOver.innings !== innings || openOver.over !== over) {
+  // Validate against the computed open over (cycle/innings may wrap at boundaries)
+  if (openOver.innings !== innings || openOver.over !== over) {
     return res.status(400).json({ error: { code: 'PREDICTION_CLOSED', message: 'Prediction window is closed for this over' } });
   }
+
+  const predCycle = openOver.cycle;
+  const predInnings = openOver.innings;
+  const predOver = openOver.over;
 
   // Ensure over not already scored
   const scored = await db.select().from(schema.overResults)
     .where(and(
       eq(schema.overResults.matchId, matchId),
-      eq(schema.overResults.cycle, cycle),
-      eq(schema.overResults.innings, innings),
-      eq(schema.overResults.over, over)
+      eq(schema.overResults.cycle, predCycle),
+      eq(schema.overResults.innings, predInnings),
+      eq(schema.overResults.over, predOver)
     ))
     .limit(1);
   if (scored.length > 0) {
@@ -234,9 +258,9 @@ router.post('/:id/predictions', authMiddleware, async (req: AuthenticatedRequest
       id: randomUUID(),
       userId,
       matchId,
-      cycle,
-      innings,
-      over,
+      cycle: predCycle,
+      innings: predInnings,
+      over: predOver,
       bucket,
       points: null,
       scoredAt: null,
@@ -249,7 +273,7 @@ router.post('/:id/predictions', authMiddleware, async (req: AuthenticatedRequest
     throw err;
   }
 
-  return res.status(201).json({ ok: true, cycle, innings, over, bucket });
+  return res.status(201).json({ ok: true, cycle: predCycle, innings: predInnings, over: predOver, bucket });
 });
 
 export default router;

@@ -3,7 +3,7 @@ import { IncomingMessage } from 'http';
 import { parse } from 'url';
 import { db, schema } from '../db/index.js';
 import { eq, and, sql } from 'drizzle-orm';
-import { WSMessage, WSBall, Scoreboard, Ball, computeScoreboard, WSInningsEnd, WSCycleStart } from '@krikbuzz/shared';
+import { WSMessage, WSBall, Scoreboard, Ball, computeScoreboard, WSInningsEnd, WSCycleStart, getOpenPredictionOver } from '@krikbuzz/shared';
 import { broadcastAdapter } from './broadcast.js';
 
 export function setupWebSocketServer(server: any) {
@@ -230,8 +230,27 @@ async function sendCurrentState(ws: WebSocket, matchId: string) {
 
   const scoreboard = computeScoreboard(transformedBalls);
 
-  // Determine open for predictions
-  const openForPredictions = ball.over + 1;
+  // Determine open for predictions (wrap to next innings/cycle at boundaries)
+  const openOver = getOpenPredictionOver({
+    matchId,
+    cycle: ball.cycle,
+    innings: ball.innings as 1 | 2,
+    over: ball.over,
+    ballInOver: ball.ballInOver,
+    totalRuns: 0,
+    wickets: 0,
+    rng: {} as any,
+    striker: '',
+    nonStriker: '',
+    nextBatterIndex: 0,
+    bowler: '',
+    lastBowler: null,
+    targetRuns: null,
+    isInningsComplete: false,
+    isMatchComplete: false,
+    inningsEndReason: null,
+  });
+  const openForPredictions = openOver.over;
 
   const overStartMsg = {
     type: 'over_start',
