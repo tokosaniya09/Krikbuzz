@@ -84,17 +84,20 @@ export class BroadcastAdapter {
     if (!info) return;
     // send buffered in order, skipping seq <= lastSeqSent
     let lastSent = info.lastSeqSent;
-    for (const json of info.buffer) {
-      try {
-        const msg = JSON.parse(json);
-        if (msg.seq !== undefined && msg.seq <= lastSent) continue;
-        if (msg.seq !== undefined) lastSent = msg.seq;
-        if (ws.readyState === 1) ws.send(json);
-      } catch {
-        if (ws.readyState === 1) ws.send(json);
+    // Drain in a loop to handle messages published during drain
+    while (info.buffer.length > 0) {
+      const batch = info.buffer.splice(0);
+      for (const json of batch) {
+        try {
+          const msg = JSON.parse(json);
+          if (msg.seq !== undefined && msg.seq <= lastSent) continue;
+          if (msg.seq !== undefined) lastSent = msg.seq;
+          if (ws.readyState === 1) ws.send(json);
+        } catch {
+          if (ws.readyState === 1) ws.send(json);
+        }
       }
     }
-    info.buffer = [];
     info.lastSeqSent = lastSent;
     info.isReplaying = false;
   }
