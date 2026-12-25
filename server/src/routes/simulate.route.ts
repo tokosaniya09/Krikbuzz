@@ -56,20 +56,13 @@ router.post('/:id/simulate', authMiddleware, requireAdmin, async (req: Request, 
     }
 
     case 'stop': {
-      // Stop the simulator instance if running
       if (sim) {
         await sim.stop();
-        return res.json({ matchId, action: 'stop', running: false });
       }
-      // No simulator was running
       return res.json({ matchId, action: 'stop', running: false });
     }
 
     case 'reset': {
-      // Stop the simulator if running
-      if (sim) {
-        await sim.stop();
-      }
       // Delete all match data from DB
       await db.delete(schema.balls).where(eq(schema.balls.matchId, matchId));
       await db.delete(schema.overResults).where(eq(schema.overResults.matchId, matchId));

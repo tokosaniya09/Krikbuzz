@@ -51,6 +51,8 @@ Required variables:
 | `LLM_BASE_URL` | OpenAI-compatible base URL |
 | `LLM_API_KEY` | API key for LLM provider |
 | `LLM_MODEL` | Model name to use |
+| `BALL_INTERVAL_MS` | Milliseconds between balls (default: 2500) |
+| `SIM_MAX_PAUSE_MS` | Max pause before auto-resume (default: 60000) |
 
 ### Install
 

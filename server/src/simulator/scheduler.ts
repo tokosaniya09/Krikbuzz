@@ -424,7 +424,7 @@ export class Simulator {
   }
 
   /** Drift-corrected scheduled next-tick. */
-  private scheduleNext(delayMs = 2500): void {
+  private scheduleNext(delayMs?: number): void {
     if (!this.running || this.paused) return;
 
     // Clear any existing timer to ensure only one tick loop exists
@@ -436,7 +436,7 @@ export class Simulator {
     const now = Date.now();
     let nextDelay: number;
 
-    if (delayMs === 2500) {
+    if (delayMs === undefined) {
       // Default: drift-corrected interval based on last target
       const target = this.lastTarget + BALL_INTERVAL_MS;
       nextDelay = Math.max(0, target - now);
@@ -444,7 +444,7 @@ export class Simulator {
       // Log gap warning if we missed the window by > 3 s
       const gap = now - this.lastTarget;
       if (gap > 3000) {
-        console.warn(`[Simulator] Gap of ${gap} ms exceeded ${3000} ms threshold — possible drift or GC pause`);
+        console.warn(`[Simulator] Gap of ${gap} ms exceeded 3000 ms threshold — possible drift or GC pause`);
       }
     } else {
       // Explicit delay: 0 for immediate (testing), 1000 for backoff on error
