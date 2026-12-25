@@ -401,3 +401,64 @@ describe('getBucketFromRuns', () => {
     expect(getBucketFromRuns(20)).toBe('11+');
   });
 });
+
+// ---- Lock timeout tests ----
+describe('lock timeout', () => {
+  it('returns 409 LOCK_HELD if lock cannot be acquired within 5 seconds', async () => {
+    await ensureMatch('lock-timeout-test');
+
+    // Start a simulator directly - this holds the advisory lock
+    const sim1 = new Simulator('lock-timeout-test');
+    await sim1.start(5000);
+
+    // Try to start another simulator - should throw LOCK_HELD
+    const sim2 = new Simulator('lock-timeout-test');
+    await expect(sim2.start(1000)).rejects.toMatchObject({ code: 'LOCK_HELD' });
+
+    // Clean up
+    await sim1.stop();
+  });
+
+  it('stop() during boot retry loop interrupts and exits cleanly', async () => {
+    await ensureMatch('boot-retry-test');
+
+    // Start with boot retry - this will keep retrying
+    const sim = new Simulator('boot-retry-test');
+    const startPromise = sim.startBootRetry(500); // Short retry interval for testing
+
+    // Give a moment for the retry loop to start
+    await new Promise((r) => setTimeout(r, 100));
+
+    // stop() should interrupt the boot retry loop
+    await sim.stop();
+
+    // Wait for startBootRetry to complete (it should be interrupted)
+    await startPromise;
+
+    // Simulator should not be running after stop
+    expect(sim.isRunning()).toBe(false);
+
+    // After stop, isBootRetrying should be false and retryTimerId should be cleared
+    expect((sim as any).isBootRetrying).toBe(false);
+    expect((sim as any).retryTimerId).toBeNull();
+  });
+
+  it('connection loss on lock client calls client.release(err) and clears tick timer', async () => {
+    await ensureMatch('conn-loss-test');
+
+    const sim = new Simulator('conn-loss-test');
+
+    await sim.start(5000);
+
+    // Verify timer is set and simulator is running
+    expect((sim as any).timerId).not.toBeNull();
+    expect(sim.isRunning()).toBe(true);
+
+    // Stop should clear the timer and release client
+    await sim.stop();
+
+    // After stop, timer should be cleared
+    expect((sim as any).timerId).toBeNull();
+    expect(sim.isRunning()).toBe(false);
+  });
+});

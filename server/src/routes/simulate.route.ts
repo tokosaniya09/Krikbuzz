@@ -44,13 +44,12 @@ router.post('/:id/simulate', authMiddleware, requireAdmin, async (req: Request, 
       // Create new simulator instance
       const newSim = new Simulator(matchId);
       try {
-        await newSim.start();
+        await newSim.start(5000);
         Simulator.register(matchId, newSim);
         return res.json({ matchId, action: 'start', running: true, cycle: newSim.currentState.cycle, innings: newSim.currentState.innings, over: newSim.currentState.over, ballInOver: newSim.currentState.ballInOver });
       } catch (err: any) {
-        if (err.message.includes('advisory lock')) {
-          // Lock conflict → idempotent 200
-          return res.json({ matchId, action: 'start', running: true, cycle: sim ? sim.currentState.cycle : 0, innings: sim ? sim.currentState.innings : 1, over: sim ? sim.currentState.over : 0, ballInOver: sim ? sim.currentState.ballInOver : 0 });
+        if (err.code === 'LOCK_HELD' || (err.message && (err.message.includes('LOCK_HELD') || err.message.includes('advisory lock')))) {
+          return res.status(409).json({ error: { code: 'LOCK_HELD', message: 'Simulator advisory lock is held by another process or connection' } });
         }
         return res.status(500).json({ error: { code: 'INTERNAL_ERROR', message: err.message } });
       }

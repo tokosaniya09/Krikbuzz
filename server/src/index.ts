@@ -86,10 +86,16 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.log(`🚀 Server running on http://localhost:${env.PORT}`);
     console.log(`🔌 WebSocket available at ws://localhost:${env.PORT}/ws`);
 
-    // Start simulator
+    // Start simulator (boot retry loop is separate and interruptible by stop())
+    const stopSimulator = () => {
+      simulator.stop().catch((e) => console.error('Failed to stop simulator:', e));
+    };
+    process.on('SIGINT', () => { stopSimulator(); process.exit(0); });
+    process.on('SIGTERM', () => { stopSimulator(); process.exit(0); });
+
     try {
       console.log(`🏏 Starting simulator for match: ${DEMO_MATCH_ID}`);
-      await simulator.start();
+      await simulator.startBootRetry();
     } catch (err) {
       console.error('❌ Failed to start simulator:', err);
     }

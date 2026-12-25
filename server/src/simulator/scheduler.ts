@@ -86,6 +86,10 @@ export class Simulator {
   private timerId: ReturnType<typeof setTimeout> | null = null;
   private running = false;
   private paused = false;
+  private isBootRetrying = false;
+  private isAcquiring = false; // set in start(); cleared in acquireLock after lock/timeout
+  private retryTimerId: ReturnType<typeof setTimeout> | null = null;
+  private retryResolver: (() => void) | null = null;
   private autoResumeTimerId: ReturnType<typeof setTimeout> | null = null;
   private currentTickPromise: Promise<void> | null = null;
   private matchId: string;
@@ -135,25 +139,23 @@ export class Simulator {
   }
 
   /** Start the simulator: acquire lock, rebuild state, start loop. */
-  async start(): Promise<void> {
+  async start(timeoutMs = 5000): Promise<void> {
     if (this.running) return;
 
     // Register in static registry
     Simulator.register(this.matchId, this);
+    this.running = true;
+    this.isAcquiring = true;
 
-    // 1. Acquire advisory lock with retry every 5s
-    while (true) {
-      this.running = true;
-      try {
-        await this.acquireLock();
-        break;
-      } catch (_e) {
-        // Failed to acquire — running is false until next attempt
-        this.running = false;
-        await new Promise((r) => setTimeout(r, 5000));
-      }
+    try {
+      await this.acquireLock(timeoutMs);
+    } catch (err) {
+      this.running = false;
+      Simulator.unregister(this.matchId);
+      throw err;
+    } finally {
+      this.isAcquiring = false;
     }
-    if (!this.running) return;
 
     // 2. Rebuild state from DB
     await this.rebuildState();
@@ -163,30 +165,70 @@ export class Simulator {
     this.scheduleNext(0);
   }
 
+  /** Start with a retry loop for boot/startup. Can be interrupted by stop(). */
+  async startBootRetry(retryIntervalMs = 5000): Promise<void> {
+    this.isBootRetrying = true;
+    while (this.isBootRetrying) {
+      try {
+        await this.start(retryIntervalMs);
+        this.isBootRetrying = false;
+        return;
+      } catch (_err) {
+        if (!this.isBootRetrying) return;
+        await new Promise<void>((resolve) => {
+          this.retryResolver = resolve;
+          this.retryTimerId = setTimeout(() => {
+            this.retryTimerId = null;
+            this.retryResolver = null;
+            resolve();
+          }, retryIntervalMs);
+        });
+      }
+    }
+  }
+
   /** Stop the simulator: unlock, release client, clear timer. */
   async stop(): Promise<void> {
     this.running = false;
+    this.isBootRetrying = false;
+
+    if (this.retryTimerId !== null) {
+      clearTimeout(this.retryTimerId);
+      this.retryTimerId = null;
+    }
+    if (this.retryResolver) {
+      const res = this.retryResolver;
+      this.retryResolver = null;
+      res();
+    }
     if (this.timerId !== null) {
       clearTimeout(this.timerId);
       this.timerId = null;
     }
+    if (this.autoResumeTimerId !== null) {
+      clearTimeout(this.autoResumeTimerId);
+      this.autoResumeTimerId = null;
+    }
+
     // Wait for any in-flight tick to finish before releasing the client
     if (this.currentTickPromise) {
       await this.currentTickPromise;
     }
+
     if (this.client !== null) {
+      const c = this.client;
+      this.client = null;
       try {
         // Advisory lock is session-level, so pg_advisory_unlock is harmless if already released
-        await this.client!.query(`SELECT pg_advisory_unlock(hashtext('krikbuzz-simulator-${this.matchId}')::bigint)`);
+        await c.query(`SELECT pg_advisory_unlock(hashtext('krikbuzz-simulator-${this.matchId}')::bigint)`);
       } catch (_e) {
         // ignore
       }
       try {
-        this.client.release();
+        c.release();
       } catch (_e) {
         // ignore
       }
-      this.client = null;
     }
     // Unregister from static registry
     Simulator.unregister(this.matchId);
@@ -235,32 +277,62 @@ export class Simulator {
   }
 
   /** Acquire the advisory lock on a dedicated client. */
-  private async acquireLock(): Promise<void> {
-    const newClient = await pool.connect();
-    this.client = newClient;
+  private async acquireLock(timeoutMs = 5000): Promise<void> {
+    const startTime = Date.now();
+    while (true) {
+      const newClient = await pool.connect();
+      try {
+        const lockAcquired = await newClient.query<{ acquired: boolean }>(
+          `SELECT pg_try_advisory_lock(hashtext('krikbuzz-simulator-${this.matchId}')::bigint) as acquired`
+        );
 
-    const lockAcquired = await newClient.query<
-      { acquired: boolean }
-    >(`SELECT pg_try_advisory_lock(hashtext('krikbuzz-simulator-${this.matchId}')::bigint) as acquired`);
+        if (lockAcquired.rows[0].acquired) {
+          this.client = newClient;
 
-    if (!lockAcquired.rows[0].acquired) {
-      // Another instance holds the lock; release this client and retry later
-      newClient.release();
-      this.client = null;
-      throw new Error('Could not acquire advisory lock — another simulator instance is running.');
+          const handleConnLoss = (err?: Error) => {
+            if (!this.running && !this.client) return;
+            this.running = false;
+            if (this.timerId !== null) {
+              clearTimeout(this.timerId);
+              this.timerId = null;
+            }
+            if (this.client !== null) {
+              const c = this.client;
+              this.client = null;
+              try {
+                c.release(err || new Error('Connection lost'));
+              } catch (_e) {
+                // ignore
+              }
+            }
+            Simulator.unregister(this.matchId);
+          };
+
+          newClient.on('error', (err: Error) => handleConnLoss(err));
+          newClient.on('end', () => handleConnLoss(new Error('Connection ended')));
+          return;
+        }
+
+        newClient.release();
+      } catch (err) {
+        newClient.release();
+        throw err;
+      }
+
+      if (Date.now() - startTime >= timeoutMs) {
+        const err = new Error('LOCK_HELD: Could not acquire advisory lock — lock held by another process.');
+        (err as any).code = 'LOCK_HELD';
+        throw err;
+      }
+
+      if (!this.running && !this.isAcquiring && !this.isBootRetrying) {
+        const err = new Error('Simulator stopped');
+        (err as any).code = 'STOPPED';
+        throw err;
+      }
+
+      await new Promise((r) => setTimeout(r, 100));
     }
-
-    // Lock acquired; we hold the client for the lifetime of this instance
-    // (it is not returned to the pool until stop()).
-    // On unexpected error/end, stop generating at once and retry in 5s.
-    const handleConnLoss = () => {
-      if (!this.running) return;
-      this.running = false;
-      this.client = null;
-      setTimeout(() => { void this.start(); }, 5000);
-    };
-    this.client!.on('error', handleConnLoss);
-    this.client!.on('end', handleConnLoss);
   }
 
   /** Rebuild MatchState from the database via deriveState. */
