@@ -8,6 +8,7 @@ import simulateRouter from './routes/simulate.route.js';
 import { setupWebSocketServer, broadcastBall, broadcastOverStart, broadcastOverEnd, broadcastInningsEnd, broadcastCycleStart } from './ws/handler.js';
 import { env } from './utils/env.js';
 import { Simulator, simulatorEvents } from './simulator/scheduler.js';
+import { getOpenPredictionOver } from '@krikbuzz/shared';
 
 const app = express();
 const httpServer = createServer(app);
@@ -22,10 +23,10 @@ simulatorEvents.on('ball', ({ ball, scoreboard }) => {
 });
 
 simulatorEvents.on('over_start', ({ over }) => {
-  // Compute openForPredictions (the current over)
-  const openForPredictions = over + 1;
-  // We need current cycle/innings for over_start broadcast
+  // Compute openForPredictions using shared helper for consistency with matches.ts and ws/handler.ts
+  // (wrap at cycle/innings boundaries instead of naive over + 1)
   const state = simulator.currentState;
+  const openOver = getOpenPredictionOver(state);
   const scoreboard = {
     runs: state.totalRuns,
     wickets: state.wickets,
@@ -34,7 +35,7 @@ simulatorEvents.on('over_start', ({ over }) => {
     batter: { name: state.striker, runs: 0, balls: 0 }, // Placeholder for now
     bowler: { name: state.bowler, overs: 0, runs: 0, wickets: 0 } // Placeholder for now
   };
-  broadcastOverStart(DEMO_MATCH_ID, state.cycle, state.innings, over, openForPredictions, scoreboard as any);
+  broadcastOverStart(DEMO_MATCH_ID, state.cycle, state.innings, over, openOver.over, scoreboard as any);
 });
 
 simulatorEvents.on('over_end', ({ actualBucket, runs }) => {
