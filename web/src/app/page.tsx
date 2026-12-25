@@ -391,10 +391,7 @@ export default function Home() {
   const [error, setError] = useState<string | null>(null)
 
   // Auth state
-  const [token, setToken] = useState<string | null>(() => {
-    if (typeof window !== 'undefined') return localStorage.getItem('kb_token')
-    return null
-  })
+  const [token, setToken] = useState<string | null>(null)
   const [user, setUser] = useState<User | null>(null)
   const [authModalOpen, setAuthModalOpen] = useState(false)
   const [authMode, setAuthMode] = useState<AuthMode>('login')
@@ -604,17 +601,6 @@ export default function Home() {
   }, [connectWS])
 
   // ---------------------------------------------------------------------------
-  // Auth persistence
-  // ---------------------------------------------------------------------------
-
-  useEffect(() => {
-    if (token && typeof window !== 'undefined') {
-      localStorage.setItem('kb_token', token)
-    } else if (!token && typeof window !== 'undefined') {
-      localStorage.removeItem('kb_token')
-    }
-  }, [token])
-
   // Listen for open-auth event from PredictionPanel
   useEffect(() => {
     const onOpenAuth = () => setAuthModalOpen(true)

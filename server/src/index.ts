@@ -4,6 +4,8 @@ import cors from 'cors';
 import healthRouter from './routes/health.js';
 import authRouter from './routes/auth.js';
 import matchesRouter from './routes/matches.js';
+import chatRouter from './routes/chat.js';
+import askRouter from './routes/ask.js';
 import simulateRouter from './routes/simulate.route.js';
 import { setupWebSocketServer, broadcastBall, broadcastOverStart, broadcastOverEnd, broadcastInningsEnd, broadcastCycleStart } from './ws/handler.js';
 import { env } from './utils/env.js';
@@ -65,6 +67,8 @@ app.use((req, _res, next) => {
 app.use('/api', healthRouter);
 app.use('/api/auth', authRouter);
 app.use('/api/matches', matchesRouter);
+app.use('/api/matches', chatRouter);
+app.use('/api/matches', askRouter);
 app.use('/api/matches', simulateRouter);
 
 // 404 handler
