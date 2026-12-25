@@ -110,6 +110,8 @@ export const chatMessages = pgTable('chat_messages', {
   matchId: text('match_id').notNull().references(() => matches.id, { onDelete: 'cascade' }),
   userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   text: text('text').notNull(),
+  question: text('question'), // for AI asks
+  answer: text('answer'), // for AI answers
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => ({
   matchCreatedIdx: index('chat_messages_match_created_idx').on(table.matchId, table.createdAt),

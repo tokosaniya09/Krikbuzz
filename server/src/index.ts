@@ -5,6 +5,8 @@ import healthRouter from './routes/health.js';
 import authRouter from './routes/auth.js';
 import matchesRouter from './routes/matches.js';
 import simulateRouter from './routes/simulate.route.js';
+import chatRouter from './routes/chat.js';
+import askRouter from './routes/ask.js';
 import { setupWebSocketServer, broadcastBall, broadcastOverStart, broadcastOverEnd, broadcastInningsEnd, broadcastCycleStart } from './ws/handler.js';
 import { env } from './utils/env.js';
 import { Simulator, simulatorEvents } from './simulator/scheduler.js';
@@ -66,6 +68,8 @@ app.use('/api', healthRouter);
 app.use('/api/auth', authRouter);
 app.use('/api/matches', matchesRouter);
 app.use('/api/matches', simulateRouter);
+app.use('/api/matches', chatRouter);
+app.use('/api/matches', askRouter);
 
 // 404 handler
 app.use((_req, res) => {
