@@ -1,7 +1,10 @@
+import { randomUUID } from 'crypto';
 import { Router, Response } from 'express';
+import { z } from 'zod';
 import { db, schema } from '../db/index.js';
 import { eq, desc, and, sql, inArray } from 'drizzle-orm';
-import { MatchListResponse, BallsResponse, LeaderboardResponse, LeaderboardEntry, Ball, ErrorResponse, computeScoreboard } from '@krikbuzz/shared';
+import { authMiddleware, AuthenticatedRequest } from '../middleware/auth.js';
+import { MatchListResponse, BallsResponse, LeaderboardResponse, LeaderboardEntry, Ball, ErrorResponse, computeScoreboard, getOpenPredictionOver } from '@krikbuzz/shared';
 
 const router = Router();
 
@@ -116,10 +119,10 @@ router.get('/:id/leaderboard', async (req, res: Response<LeaderboardResponse | E
   const predictions = await db.select().from(schema.predictions)
     .where(eq(schema.predictions.matchId, req.params.id));
 
-  // Sum points per user
+  // Sum points per user (include all scored predictions, even 0 points)
   const userPoints = new Map<string, { name: string; points: number }>();
   for (const p of predictions) {
-    if (p.points !== null && p.points > 0) {
+    if (p.points !== null) {
       const existing = userPoints.get(p.userId) || { name: '', points: 0 };
       existing.points += p.points;
       userPoints.set(p.userId, existing);
@@ -138,9 +141,109 @@ router.get('/:id/leaderboard', async (req, res: Response<LeaderboardResponse | E
 
   const leaderboard: LeaderboardEntry[] = Array.from(userPoints.entries())
     .map(([userId, { name, points }]) => ({ userId, name, points }))
-    .sort((a, b) => b.points - a.points);
+    .sort((a, b) => b.points - a.points || a.name.localeCompare(b.name) || a.userId.localeCompare(b.userId));
 
   res.json({ leaderboard });
+});
+
+const PredictionSchema = z.object({
+  innings: z.number().int().min(1).max(2),
+  over: z.number().int().min(1),
+  bucket: z.enum(['0-5', '6-10', '11+']),
+});
+
+// POST /api/matches/:id/predictions
+router.post('/:id/predictions', authMiddleware, async (req: AuthenticatedRequest, res: Response<any | ErrorResponse>) => {
+  const parseResult = PredictionSchema.safeParse(req.body);
+  if (!parseResult.success) {
+    return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Invalid prediction payload' } });
+  }
+  const { innings, over, bucket } = parseResult.data;
+  const matchId = req.params.id;
+  const userId = (req as any).user.userId;
+
+  // Match exists
+  const match = await db.select().from(schema.matches).where(eq(schema.matches.id, matchId)).limit(1);
+  if (match.length === 0) {
+    return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Match not found' } });
+  }
+
+  // Get latest ball to derive current cycle and open prediction over
+  const latestBalls = await db.select().from(schema.balls)
+    .where(eq(schema.balls.matchId, matchId))
+    .orderBy(desc(schema.balls.seq))
+    .limit(1);
+
+  let cycle = 1;
+  let currentInnings = 1;
+  let currentOver = 1;
+  let legalBallsInOver = 0;
+  if (latestBalls.length > 0) {
+    const b = latestBalls[0];
+    cycle = b.cycle;
+    currentInnings = b.innings;
+    currentOver = b.over;
+    legalBallsInOver = b.ballInOver;
+  }
+
+  const openOver = getOpenPredictionOver({
+    matchId,
+    cycle,
+    innings: currentInnings as 1 | 2,
+    over: currentOver - 1,
+    ballInOver: legalBallsInOver,
+    totalRuns: 0,
+    wickets: 0,
+    rng: {} as any,
+    striker: '',
+    nonStriker: '',
+    nextBatterIndex: 0,
+    bowler: '',
+    lastBowler: null,
+    targetRuns: null,
+    isInningsComplete: false,
+    isMatchComplete: false,
+    inningsEndReason: null,
+  });
+
+  if (openOver.cycle !== cycle || openOver.innings !== innings || openOver.over !== over) {
+    return res.status(400).json({ error: { code: 'PREDICTION_CLOSED', message: 'Prediction window is closed for this over' } });
+  }
+
+  // Ensure over not already scored
+  const scored = await db.select().from(schema.overResults)
+    .where(and(
+      eq(schema.overResults.matchId, matchId),
+      eq(schema.overResults.cycle, cycle),
+      eq(schema.overResults.innings, innings),
+      eq(schema.overResults.over, over)
+    ))
+    .limit(1);
+  if (scored.length > 0) {
+    return res.status(400).json({ error: { code: 'PREDICTION_CLOSED', message: 'Prediction window is closed for this over' } });
+  }
+
+  try {
+    await db.insert(schema.predictions).values({
+      id: randomUUID(),
+      userId,
+      matchId,
+      cycle,
+      innings,
+      over,
+      bucket,
+      points: null,
+      scoredAt: null,
+      createdAt: new Date(),
+    });
+  } catch (err: any) {
+    if (err.code === '23505') {
+      return res.status(409).json({ error: { code: 'PREDICTION_EXISTS', message: 'Prediction already exists for this over' } });
+    }
+    throw err;
+  }
+
+  return res.status(201).json({ ok: true, cycle, innings, over, bucket });
 });
 
 export default router;
