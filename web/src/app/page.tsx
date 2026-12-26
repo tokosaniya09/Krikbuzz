@@ -23,7 +23,7 @@ const BUCKET_SHORT: Record<Bucket, string> = {
 }
 
 const RUN_COLORS: Record<number, string> = {
-  0: '#9aa7a0',
+  0: '#c9a0b4',
   1: '#2ecc71',
   2: '#2ecc71',
   3: '#2ecc71',
@@ -192,20 +192,20 @@ const ASK_SUGGESTIONS = [
 // ---------------------------------------------------------------------------
 
 const COLORS = {
-  bg: '#0b1616',
-  surface: '#112121',
-  surfaceLift: '#162d2d',
-  border: '#234040',
-  text: '#e8efe8',
-  textDim: '#9aa7a0',
-  accent: '#d4a017',
-  accentDim: '#b88a15',
-  live: '#2ecc71',
-  wicket: '#c0392b',
-  boundary4: '#3498db',
-  boundary6: '#f1c40f',
-  dot: '#7f8c8d',
-  inputBg: '#0d1b1b',
+  bg: '#1a0a12',
+  surface: '#231018',
+  surfaceLift: '#2d1520',
+  border: '#4a2030',
+  text: '#f5e8ee',
+  textDim: '#c9a0b4',
+  accent: '#ec4899',
+  accentDim: '#db2777',
+  live: '#ec4899',
+  wicket: '#e45f85',
+  boundary4: '#f871bc',
+  boundary6: '#f472b6',
+  dot: '#a0a0a0',
+  inputBg: '#140810',
 } as const
 
 // ---------------------------------------------------------------------------
@@ -230,8 +230,8 @@ function Button({
   const base =
     'inline-flex items-center justify-center gap-0.5 rounded px-4 py-2 text-sm font-semibold transition-colors disabled:opacity-50 disabled:pointer-events-none'
   const styles: Record<string, string> = {
-    primary: `bg-[${COLORS.accent}] text-[#0a1616] hover:bg-[#b88a15]`,
-    ghost: `border border-[${COLORS.border}] text-[#e8efe8] hover:bg-[#162d2d]`,
+    primary: `bg-[${COLORS.accent}] text-[#0f0508] hover:bg-[#db2777]`,
+    ghost: `border border-[${COLORS.border}] text-[#f5e8ee] hover:bg-[#2d1520]`,
     danger: `border border-[${COLORS.wicket}] text-[#f5b7b1] hover:bg-[#1a0f0f]`,
   }
   return (
@@ -265,7 +265,7 @@ function Input({
 }) {
   return (
     <input
-      className={`w-full bg-[#0d1b1b] border border-[${COLORS.border}] rounded px-3 py-2 text-sm text-[#e8efe8] placeholder-[#667a76] focus:outline-none focus:border-[#d4a017] disabled:opacity-50`}
+      className={`w-full bg-[#140810] border border-[${COLORS.border}] rounded px-3 py-2 text-sm text-[#f5e8ee] placeholder-[#8a6070] focus:outline-none focus:border-[#ec4899] disabled:opacity-50`}
       value={value}
       onChange={onChange}
       placeholder={placeholder}
@@ -294,21 +294,21 @@ function Header({
   activeView: View
   setActiveView: (v: View) => void
 }) {
-  const liveColor = wsStatus === 'connected' ? COLORS.live : COLORS.dot
+  const liveColor = wsStatus === 'connected' ? COLORS.accent : COLORS.dot
   return (
-    <header className="sticky top-0 z-20 border-b border-[#234040] bg-[#0b1616]/80 backdrop-blur">
+    <header className="sticky top-0 z-20 border-b border-[#4a2030] bg-[#1a0a12]/80 backdrop-blur">
       <div className="flex items-center justify-between gap-3 px-4 py-2.5">
         <div className="flex items-center gap-2.5">
-          <div className="w-7 h-7 rounded-full bg-[#d4a017] flex items-center justify-center text-[#0a1616] text-xs font-bold">
+          <div className="w-7 h-7 rounded-full bg-[#ec4899] flex items-center justify-center text-[#0f0508] text-xs font-bold">
             KB
           </div>
           <div className="flex flex-col leading-tight">
-            <span className="text-sm font-bold text-[#e8efe8] tracking-tight">KrikBuzz</span>
-            <span className="text-[10px] text-[#9aa7a0] uppercase tracking-wider">Live Match Centre</span>
+            <span className="text-sm font-bold text-[#f5e8ee] tracking-tight">KrikBuzz</span>
+            <span className="text-[10px] text-[#c9a0b4] uppercase tracking-wider">Live Match Centre</span>
           </div>
         </div>
 
-        <div className="hidden md:flex items-center gap-6 text-xs font-medium uppercase tracking-wider text-[#9aa7a0]">
+        <div className="hidden md:flex items-center gap-6 text-xs font-medium uppercase tracking-wider text-[#c9a0b4]">
           <NavLink view="match" activeView={activeView} setActiveView={setActiveView}>
             Match
           </NavLink>
@@ -342,7 +342,7 @@ function Header({
         </div>
 
         <button
-          className="md:hidden p-1.5 text-[#9aa7a0] hover:text-[#e8efe8]"
+          className="md:hidden p-1.5 text-[#c9a0b4] hover:text-[#f5e8ee]"
           onClick={() => setActiveView(activeView === 'match' ? 'predictions' : 'match')}
         >
           ☰
@@ -358,7 +358,7 @@ function NavLink({ view, activeView, setActiveView, children }: { view: View; ac
   return (
     <button
       className={`px-3 py-1.5 rounded text-xs font-medium transition-colors ${
-        active ? 'text-[#d4a017]' : 'text-[#9aa7a0] hover:text-[#e8efe8]'
+        active ? 'text-[#ec4899]' : 'text-[#c9a0b4] hover:text-[#f5e8ee]'
       }`}
       onClick={() => setActiveView(view)}
     >
@@ -372,8 +372,8 @@ function NavLink({ view, activeView, setActiveView, children }: { view: View; ac
 function StatChip({ label, value, accent = false }: { label: string; value: string | number; accent?: boolean }) {
   return (
     <div className="flex flex-col gap-0.5">
-      <span className="text-[10px] uppercase tracking-wider text-[#667a76]">{label}</span>
-      <span className={`text-sm font-bold ${accent ? 'text-[#d4a017]' : 'text-[#e8efe8]'}`}>
+      <span className="text-[10px] uppercase tracking-wider text-[#8a6070]">{label}</span>
+      <span className={`text-sm font-bold ${accent ? 'text-[#ec4899]' : 'text-[#f5e8ee]'}`}>
         {value}
       </span>
     </div>
@@ -384,15 +384,15 @@ function StatChip({ label, value, accent = false }: { label: string; value: stri
 
 function ScoreboardCard({ scoreboard }: { scoreboard: Scoreboard }) {
   return (
-    <section className="border border-[#234040] bg-[#112121] rounded-xl p-4">
+    <section className="border border-[#4a2030] bg-[#231018] rounded-xl p-4">
       <div className="flex items-center justify-between mb-3">
-        <h2 className="text-xs font-bold uppercase tracking-wider text-[#9aa7a0]">Live score</h2>
+        <h2 className="text-xs font-bold uppercase tracking-wider text-[#c9a0b4]">Live score</h2>
         <span className="w-2 h-2 rounded-full bg-[#2ecc71] animate-pulse" />
       </div>
       <div className="flex items-baseline justify-between gap-3 mb-3">
-        <div className="text-4xl font-black text-[#e8efe8] tracking-tight">{scoreboard.runs}</div>
+        <div className="text-4xl font-black text-[#f5e8ee] tracking-tight">{scoreboard.runs}</div>
         <div className="flex flex-col items-end gap-0.5">
-          <span className="text-[10px] uppercase tracking-wider text-[#667a76]">Wickets</span>
+          <span className="text-[10px] uppercase tracking-wider text-[#8a6070]">Wickets</span>
           <span className="text-2xl font-black text-[#c0392b]">{scoreboard.wickets}</span>
         </div>
       </div>
@@ -402,16 +402,16 @@ function ScoreboardCard({ scoreboard }: { scoreboard: Scoreboard }) {
         <StatChip label="Striker" value={scoreboard.batter.name} accent />
         <StatChip label="Bowler" value={scoreboard.bowler.name} accent />
       </div>
-      <div className="mt-3 grid grid-cols-2 gap-3 border-t border-[#234040]/50 pt-2">
+      <div className="mt-3 grid grid-cols-2 gap-3 border-t border-[#4a2030]/50 pt-2">
         <div className="flex flex-col gap-0.5">
-          <span className="text-[10px] uppercase tracking-wider text-[#667a76]">Striker</span>
-          <span className="text-xs font-semibold text-[#e8efe8]">{scoreboard.batter.name}</span>
-          <span className="text-[10px] text-[#9aa7a0]">{scoreboard.batter.runs} off {scoreboard.batter.balls}</span>
+          <span className="text-[10px] uppercase tracking-wider text-[#8a6070]">Striker</span>
+          <span className="text-xs font-semibold text-[#f5e8ee]">{scoreboard.batter.name}</span>
+          <span className="text-[10px] text-[#c9a0b4]">{scoreboard.batter.runs} off {scoreboard.batter.balls}</span>
         </div>
         <div className="flex flex-col gap-0.5">
-          <span className="text-[10px] uppercase tracking-wider text-[#667a76]">Bowler</span>
-          <span className="text-xs font-semibold text-[#e8efe8]">{scoreboard.bowler.name}</span>
-          <span className="text-[10px] text-[#9aa7a0]">{scoreboard.bowler.overs} ov · {scoreboard.bowler.runs} · {scoreboard.bowler.wickets} wk</span>
+          <span className="text-[10px] uppercase tracking-wider text-[#8a6070]">Bowler</span>
+          <span className="text-xs font-semibold text-[#f5e8ee]">{scoreboard.bowler.name}</span>
+          <span className="text-[10px] text-[#c9a0b4]">{scoreboard.bowler.overs} ov · {scoreboard.bowler.runs} · {scoreboard.bowler.wickets} wk</span>
         </div>
       </div>
     </section>
@@ -425,13 +425,13 @@ function RecentDeliveries({ balls }: { balls: Ball[] }) {
   const latest = recent[0]
 
   return (
-    <section className="border border-[#234040] bg-[#112121] rounded-xl p-4">
+    <section className="border border-[#4a2030] bg-[#231018] rounded-xl p-4">
       <div className="flex items-center justify-between mb-3">
-        <h2 className="text-xs font-bold uppercase tracking-wider text-[#9aa7a0]">Recent deliveries</h2>
-        <span className="text-[10px] text-[#667a76]">{recent.length}</span>
+        <h2 className="text-xs font-bold uppercase tracking-wider text-[#c9a0b4]">Recent deliveries</h2>
+        <span className="text-[10px] text-[#8a6070]">{recent.length}</span>
       </div>
       {recent.length === 0 ? (
-        <div className="h-24 flex items-center justify-center text-[#667a76] text-xs">No deliveries yet</div>
+        <div className="h-24 flex items-center justify-center text-[#8a6070] text-xs">No deliveries yet</div>
       ) : (
         <div className="space-y-2">
           {recent.map((b) => {
@@ -443,21 +443,21 @@ function RecentDeliveries({ balls }: { balls: Ball[] }) {
                 key={b.seq}
                 className={`flex items-center gap-2.5 p-2 rounded-lg border text-xs ${
                   isLatest
-                    ? 'bg-[#162d2d] border-[#d4a017] shadow-[0_0_0_1px_rgba(212,160,23,0.35)]'
-                    : 'border-transparent hover:bg-[#162d2d]'
+                    ? 'bg-[#2d1520] border-[#ec4899] shadow-[0_0_0_1px_rgba(212,160,23,0.35)]'
+                    : 'border-transparent hover:bg-[#2d1520]'
                 }`}
               >
-                <span className="w-10 text-[#9aa7a0] font-mono">O{b.over}.{b.ballInOver}</span>
+                <span className="w-10 text-[#c9a0b4] font-mono">O{b.over}.{b.ballInOver}</span>
                 <span
                   className={`w-8 text-center font-bold ${isWicket ? 'text-[#c0392b]' : `text-${runColor.replace('#', '')}`}`}
                 >
                   {isWicket ? 'W' : b.runs}
                 </span>
                 {b.extraType !== 'none' && (
-                  <span className="w-10 text-[10px] text-[#9aa7a0]">{b.extraType}</span>
+                  <span className="w-10 text-[10px] text-[#c9a0b4]">{b.extraType}</span>
                 )}
-                <span className="flex-1 text-[#cbd5e1]">{b.batter}</span>
-                <span className="text-[10px] text-[#667a76]">v {b.bowler}</span>
+                <span className="flex-1 text-[#f0d0e0]">{b.batter}</span>
+                <span className="text-[10px] text-[#8a6070]">v {b.bowler}</span>
               </div>
             )
           })}
@@ -473,19 +473,19 @@ function LiveCommentary({ balls }: { balls: Ball[] }) {
   const latest = balls[balls.length - 1]
 
   return (
-    <section className="border border-[#234040] bg-[#112121] rounded-xl p-4 flex-1 min-h-0 flex flex-col">
+    <section className="border border-[#4a2030] bg-[#231018] rounded-xl p-4 flex-1 min-h-0 flex flex-col">
       <div className="flex items-center justify-between mb-3 flex-shrink-0">
-        <h2 className="text-xs font-bold uppercase tracking-wider text-[#9aa7a0]">Live commentary</h2>
+        <h2 className="text-xs font-bold uppercase tracking-wider text-[#c9a0b4]">Live commentary</h2>
         <span className="w-2 h-2 rounded-full bg-[#2ecc71] animate-pulse" />
       </div>
       <div className="flex-1 overflow-y-auto pr-1 space-y-2.5 min-h-0">
         {latest?.commentary ? (
-          <div className="p-2.5 rounded-lg border-l-3 border-[#d4a017] bg-[#162d2d]">
-            <p className="text-sm text-[#e8efe8] leading-relaxed">{latest.commentary}</p>
-            <span className="text-[10px] text-[#667a76] mt-1 block">Latest delivery</span>
+          <div className="p-2.5 rounded-lg border-l-3 border-[#ec4899] bg-[#2d1520]">
+            <p className="text-sm text-[#f5e8ee] leading-relaxed">{latest.commentary}</p>
+            <span className="text-[10px] text-[#8a6070] mt-1 block">Latest delivery</span>
           </div>
         ) : (
-          <div className="h-20 flex items-center justify-center text-[#667a76] text-xs">
+          <div className="h-20 flex items-center justify-center text-[#8a6070] text-xs">
             Waiting for commentary…
           </div>
         )}
@@ -524,14 +524,14 @@ function PredictionPanel({
   }
 
   return (
-    <section className="border border-[#234040] bg-[#112121] rounded-xl p-4">
-      <h2 className="text-xs font-bold uppercase tracking-wider text-[#9aa7a0] mb-3">
+    <section className="border border-[#4a2030] bg-[#231018] rounded-xl p-4">
+      <h2 className="text-xs font-bold uppercase tracking-wider text-[#c9a0b4] mb-3">
         Predict the over
       </h2>
 
       {!user ? (
-        <div className="rounded-lg bg-[#162d2d] border border-[#234040] p-3">
-          <p className="text-xs text-[#e8efe8] mb-2">Log in to place predictions.</p>
+        <div className="rounded-lg bg-[#2d1520] border border-[#4a2030] p-3">
+          <p className="text-xs text-[#f5e8ee] mb-2">Log in to place predictions.</p>
           <Button onClick={() => window.dispatchEvent(new Event('open-auth'))} className="w-full text-xs">
             Log in / Sign up
           </Button>
@@ -539,19 +539,19 @@ function PredictionPanel({
       ) : alreadyPredicted ? (
         <div className="rounded-lg bg-[#0f2e1a] border border-[#2ecc71]/50 p-3">
           <p className="text-xs font-bold text-[#2ecc71] mb-1">✓ Prediction locked</p>
-          <p className="text-xs text-[#9aa7a0]">
+          <p className="text-xs text-[#c9a0b4]">
             {BUCKET_LABELS[myPrediction!.bucket]} · Over {myPrediction!.over}
           </p>
-          <p className="text-[10px] text-[#667a76] mt-2">Wait for the over to complete to see your score.</p>
+          <p className="text-[10px] text-[#8a6070] mt-2">Wait for the over to complete to see your score.</p>
         </div>
       ) : !isOpen ? (
         <div className="rounded-lg bg-[#2e1a1a] border border-[#c0392b]/50 p-3">
           <p className="text-xs font-bold text-[#f5b7b1] mb-1">Prediction window closed</p>
-          <p className="text-xs text-[#9aa7a0]">The next over will open shortly.</p>
+          <p className="text-xs text-[#c9a0b4]">The next over will open shortly.</p>
         </div>
       ) : (
         <>
-          <p className="text-xs font-semibold text-[#e8efe8] mb-2">
+          <p className="text-xs font-semibold text-[#f5e8ee] mb-2">
             Over {openForPredictions} is open
           </p>
           <div className="grid grid-cols-3 gap-1.5 mb-3">
@@ -563,8 +563,8 @@ function PredictionPanel({
                   key={b}
                   className={`rounded px-2 py-2 text-xs font-bold transition-colors border ${
                     active
-                      ? 'bg-[#d4a017] text-[#0a1616] border-transparent'
-                      : 'border-[#234040] text-[#9aa7a0] hover:bg-[#162d2d] hover:border-[#d4a017]'
+                      ? 'bg-[#ec4899] text-[#0f0508] border-transparent'
+                      : 'border-[#4a2030] text-[#c9a0b4] hover:bg-[#2d1520] hover:border-[#ec4899]'
                   }`}
                   onClick={() => setBucket(b)}
                 >
@@ -591,13 +591,13 @@ function LeaderboardPanel({ entries, userId }: { entries: LeaderboardEntry[]; us
   const myIndex = userId ? entries.findIndex((e) => e.userId === userId) : -1
 
   return (
-    <section className="border border-[#234040] bg-[#112121] rounded-xl p-4">
+    <section className="border border-[#4a2030] bg-[#231018] rounded-xl p-4">
       <div className="flex items-center justify-between mb-3">
-        <h2 className="text-xs font-bold uppercase tracking-wider text-[#9aa7a0]">Leaderboard</h2>
-        <span className="text-[10px] text-[#667a76]">{entries.length}</span>
+        <h2 className="text-xs font-bold uppercase tracking-wider text-[#c9a0b4]">Leaderboard</h2>
+        <span className="text-[10px] text-[#8a6070]">{entries.length}</span>
       </div>
       {entries.length === 0 ? (
-        <div className="h-20 flex items-center justify-center text-[#667a76] text-xs">
+        <div className="h-20 flex items-center justify-center text-[#8a6070] text-xs">
           No predictions scored yet
         </div>
       ) : (
@@ -609,24 +609,24 @@ function LeaderboardPanel({ entries, userId }: { entries: LeaderboardEntry[]; us
                 key={e.userId}
                 className={`flex items-center justify-between gap-3 p-2 rounded-lg border text-xs ${
                   isMe
-                    ? 'bg-[#1a242a] border-[#d4a017]/50'
-                    : 'border-transparent hover:bg-[#162d2d]'
+                    ? 'bg-[#1a242a] border-[#ec4899]/50'
+                    : 'border-transparent hover:bg-[#2d1520]'
                 }`}
               >
                 <div className="flex items-center gap-2">
-                  <span className={`w-5 text-center font-bold ${isMe ? 'text-[#d4a017]' : 'text-[#667a76]'}`}>
+                  <span className={`w-5 text-center font-bold ${isMe ? 'text-[#ec4899]' : 'text-[#8a6070]'}`}>
                     #{i + 1}
                   </span>
-                  <span className="font-semibold text-[#e8efe8]">{e.name || e.userId.slice(0, 8)}</span>
+                  <span className="font-semibold text-[#f5e8ee]">{e.name || e.userId.slice(0, 8)}</span>
                 </div>
-                <span className={`font-mono font-bold ${isMe ? 'text-[#d4a017]' : 'text-[#cbd5e1]'}`}>
+                <span className={`font-mono font-bold ${isMe ? 'text-[#ec4899]' : 'text-[#f0d0e0]'}`}>
                   {e.points} pts
                 </span>
               </div>
             )
           })}
           {myIndex >= 0 && entries.length > 0 && (
-            <div className="mt-2 pt-2 border-t border-[#234040]/50 flex items-center gap-2 text-[10px] text-[#d4a017]">
+            <div className="mt-2 pt-2 border-t border-[#4a2030]/50 flex items-center gap-2 text-[10px] text-[#ec4899]">
               <span>Your position</span>
               <span className="font-bold">#{myIndex + 1}</span>
             </div>
@@ -681,14 +681,14 @@ function FanChat({ user, messages, setMessages }: { user: User | null; messages:
   }
 
   return (
-    <section className="border border-[#234040] bg-[#112121] rounded-xl p-4 flex flex-col min-h-0">
+    <section className="border border-[#4a2030] bg-[#231018] rounded-xl p-4 flex flex-col min-h-0">
       <div className="flex items-center justify-between mb-3 flex-shrink-0">
-        <h2 className="text-xs font-bold uppercase tracking-wider text-[#9aa7a0]">Fan chat</h2>
-        <span className="text-[10px] text-[#667a76]">{messages.length}</span>
+        <h2 className="text-xs font-bold uppercase tracking-wider text-[#c9a0b4]">Fan chat</h2>
+        <span className="text-[10px] text-[#8a6070]">{messages.length}</span>
       </div>
       <div className="flex-1 overflow-y-auto pr-1 space-y-2.5 min-h-0" ref={scrollRef}>
         {messages.length === 0 ? (
-          <div className="h-24 flex items-center justify-center text-[#667a76] text-xs">
+          <div className="h-24 flex items-center justify-center text-[#8a6070] text-xs">
             No messages yet
           </div>
         ) : (
@@ -697,7 +697,7 @@ function FanChat({ user, messages, setMessages }: { user: User | null; messages:
               m.userId === user?.id ? 'flex-row-reverse' : ''
             }`}>
               <div className={`max-w-[80%] break-words p-2 rounded-lg ${
-                m.userId === user?.id ? 'bg-[#162d2d] text-[#e8efe8]' : 'bg-[#1a242a] text-[#cbd5e1]'
+                m.userId === user?.id ? 'bg-[#2d1520] text-[#f5e8ee]' : 'bg-[#1a242a] text-[#f0d0e0]'
               }`}>
                 <p>{m.text}</p>
                 <span className="text-[9px] mt-1 block opacity-60">{m.userName}</span>
@@ -707,8 +707,8 @@ function FanChat({ user, messages, setMessages }: { user: User | null; messages:
         )}
       </div>
       {!user ? (
-        <div className="flex-shrink-0 mt-3 rounded-lg bg-[#162d2d] border border-[#234040] p-3">
-          <p className="text-xs text-[#e8efe8] mb-2">Log in to join the chat.</p>
+        <div className="flex-shrink-0 mt-3 rounded-lg bg-[#2d1520] border border-[#4a2030] p-3">
+          <p className="text-xs text-[#f5e8ee] mb-2">Log in to join the chat.</p>
           <Button onClick={() => window.dispatchEvent(new Event('open-auth'))} className="w-full text-xs">
             Log in / Sign up
           </Button>
@@ -762,9 +762,9 @@ function AskMatch({ user }: { user: User | null }) {
   const latestAnswer = answer
 
   return (
-    <section className="border border-[#234040] bg-[#112121] rounded-xl p-4 flex flex-col min-h-0">
+    <section className="border border-[#4a2030] bg-[#231018] rounded-xl p-4 flex flex-col min-h-0">
       <div className="flex items-center justify-between mb-3 flex-shrink-0">
-        <h2 className="text-xs font-bold uppercase tracking-wider text-[#9aa7a0]">Ask the Match</h2>
+        <h2 className="text-xs font-bold uppercase tracking-wider text-[#c9a0b4]">Ask the Match</h2>
       </div>
 
       <div className="flex gap-1.5 mb-3 flex-shrink-0">
@@ -784,26 +784,26 @@ function AskMatch({ user }: { user: User | null }) {
                 .catch((err) => setError(err instanceof Error ? err.message : 'Ask failed'))
                 .finally(() => setAsking(false))
             }}
-            className="flex-1 rounded border border-[#234040] bg-[#162d2d] px-3 py-2 text-[11px] text-[#9aa7a0] text-left hover:border-[#d4a017] hover:text-[#e8efe8] transition-colors"
+            className="flex-1 rounded border border-[#4a2030] bg-[#2d1520] px-3 py-2 text-[11px] text-[#c9a0b4] text-left hover:border-[#ec4899] hover:text-[#f5e8ee] transition-colors"
           >
             {q}
           </button>
         ))}
       </div>
 
-      <div className="flex-shrink-0 rounded-lg bg-[#162d2d] border border-[#234040]/50 p-3 mb-3">
-        <p className="text-[10px] uppercase tracking-wider text-[#667a76] mb-1.5">
+      <div className="flex-shrink-0 rounded-lg bg-[#2d1520] border border-[#4a2030]/50 p-3 mb-3">
+        <p className="text-[10px] uppercase tracking-wider text-[#8a6070] mb-1.5">
           AI commentary unavailable
         </p>
-        <p className="text-xs text-[#9aa7a0] leading-relaxed">
+        <p className="text-xs text-[#c9a0b4] leading-relaxed">
           No real LLM is configured for this match. The /ask endpoint returns template responses only — not AI-generated answers.
         </p>
       </div>
 
       {latestAnswer && (
-        <div className="mb-3 rounded-lg border border-[#234040] bg-[#1a242a] p-3">
-          <span className="text-[10px] uppercase tracking-wider text-[#9aa7a0] block mb-1">Template response</span>
-          <p className="text-sm text-[#e8efe8] leading-relaxed">{latestAnswer}</p>
+        <div className="mb-3 rounded-lg border border-[#4a2030] bg-[#1a242a] p-3">
+          <span className="text-[10px] uppercase tracking-wider text-[#c9a0b4] block mb-1">Template response</span>
+          <p className="text-sm text-[#f5e8ee] leading-relaxed">{latestAnswer}</p>
         </div>
       )}
 
@@ -821,7 +821,7 @@ function AskMatch({ user }: { user: User | null }) {
         </Button>
       </form>
       {!user && (
-        <p className="mt-2 text-[10px] text-[#9aa7a0]">Log in to ask questions about the match.</p>
+        <p className="mt-2 text-[10px] text-[#c9a0b4]">Log in to ask questions about the match.</p>
       )}
     </section>
   )
@@ -871,17 +871,17 @@ function AuthModal({
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" onClick={onClose}>
       <div className="w-full max-w-sm p-4" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-4">
-          <h2 className="text-sm font-bold text-[#e8efe8]">{mode === 'login' ? 'Log in' : 'Sign up'}</h2>
-          <button onClick={onClose} className="text-[#667a76] hover:text-[#e8efe8]">&times;</button>
+          <h2 className="text-sm font-bold text-[#f5e8ee]">{mode === 'login' ? 'Log in' : 'Sign up'}</h2>
+          <button onClick={onClose} className="text-[#8a6070] hover:text-[#f5e8ee]">&times;</button>
         </div>
         <form onSubmit={handleSubmit} className="space-y-3">
-          <label className="text-[10px] uppercase tracking-wider text-[#667a76] block">Email</label>
+          <label className="text-[10px] uppercase tracking-wider text-[#8a6070] block">Email</label>
           <Input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" required />
-          <label className="text-[10px] uppercase tracking-wider text-[#667a76] block">Password</label>
+          <label className="text-[10px] uppercase tracking-wider text-[#8a6070] block">Password</label>
           <Input value={password} onChange={(e) => setPassword(e.target.value)} type="password" placeholder="••••••••" required minLength={8} />
           {mode === 'signup' && (
             <>
-              <label className="text-[10px] uppercase tracking-wider text-[#667a76] block">Name</label>
+              <label className="text-[10px] uppercase tracking-wider text-[#8a6070] block">Name</label>
               <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Your name" required />
             </>
           )}
@@ -889,12 +889,12 @@ function AuthModal({
           <Button variant="primary" type="submit" disabled={authStatus === 'submitting'} className="w-full">
             {authStatus === 'submitting' ? 'Submitting…' : mode === 'login' ? 'Log in' : 'Sign up'}
           </Button>
-          <p className="text-[10px] text-[#9aa7a0] text-center">
+          <p className="text-[10px] text-[#c9a0b4] text-center">
             {mode === 'login' ? "Don't have an account?" : 'Already have an account?'} {' '}
             <button
               type="button"
               onClick={() => setMode(mode === 'login' ? 'signup' : 'login')}
-              className="text-[#d4a017] font-semibold hover:underline"
+              className="text-[#ec4899] font-semibold hover:underline"
             >
               {mode === 'login' ? 'Sign up' : 'Log in'}
             </button>
@@ -1220,10 +1220,10 @@ export default function Home() {
 
   if (loading || restoringSession) {
     return (
-      <div className="min-h-screen bg-[#0b1616] text-[#e8efe8] flex items-center justify-center">
+      <div className="min-h-screen bg-[#1a0a12] text-[#f5e8ee] flex items-center justify-center">
         <div className="flex flex-col items-center gap-2">
-          <div className="w-8 h-8 border-2 border-[#d4a017] border-t-transparent rounded-full animate-spin" />
-          <span className="text-sm text-[#9aa7a0]">{loading ? 'Loading match…' : 'Restoring session…'}</span>
+          <div className="w-8 h-8 border-2 border-[#ec4899] border-t-transparent rounded-full animate-spin" />
+          <span className="text-sm text-[#c9a0b4]">{loading ? 'Loading match…' : 'Restoring session…'}</span>
         </div>
       </div>
     )
@@ -1231,9 +1231,9 @@ export default function Home() {
 
   if (error) {
     return (
-      <div className="min-h-screen bg-[#0b1616] text-[#e8efe8] flex flex-col items-center justify-center p-6">
+      <div className="min-h-screen bg-[#1a0a12] text-[#f5e8ee] flex flex-col items-center justify-center p-6">
         <h2 className="text-sm font-bold text-[#c0392b] mb-2">Unable to load match</h2>
-        <p className="text-xs text-[#9aa7a0] text-center mb-4">{error}</p>
+        <p className="text-xs text-[#c9a0b4] text-center mb-4">{error}</p>
         <Button onClick={() => window.location.reload()} className="px-4 py-2">
           Retry
         </Button>
@@ -1242,7 +1242,7 @@ export default function Home() {
   }
 
   return (
-    <div className="min-h-screen bg-[#0b1616] text-[#e8efe8] font-sans antialiased selection:bg-[#d4a017] selection:text-[#0a1616]">
+    <div className="min-h-screen bg-[#1a0a12] text-[#f5e8ee] font-sans antialiased selection:bg-[#ec4899] selection:text-[#0f0508]">
       <Header
         wsStatus={wsStatus}
         user={user}
