@@ -163,6 +163,7 @@ export async function sendMissedBalls(ws: WebSocket, matchId: string, since: num
           runs: ball.runs, extraType: ball.extraType as any, extraRuns: ball.extraRuns,
           isLegal: ball.isLegal, isWicket: ball.isWicket, wicketType: ball.wicketType as any,
           scoreboard,
+          createdAt: new Date(ball.createdAt).toISOString(),
         };
         if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
         lastSent = ball.seq;
@@ -287,6 +288,7 @@ export function broadcastBall(matchId: string, ball: Ball, scoreboard: Scoreboar
     isWicket: ball.isWicket,
     wicketType: ball.wicketType,
     scoreboard,
+    createdAt: ball.createdAt.toISOString(),
   };
   broadcastToMatch(matchId, msg);
 }

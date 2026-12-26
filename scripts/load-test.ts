@@ -56,6 +56,9 @@ async function runLoadTest() {
         const msg = JSON.parse(data.toString());
         if (msg.type === 'ball') {
           stats.receivedSeqs.push(msg.seq);
+          // Latency = now - createdAt, where createdAt is the server-side
+          // simulator commit timestamp stamped on every 'ball' message
+          // (see broadcastBall in server/src/ws/handler.ts).
           if (msg.createdAt) {
             const created = new Date(msg.createdAt).getTime();
             const latency = receiveTime - created;
@@ -110,6 +113,7 @@ async function runLoadTest() {
       if (msg.type === 'ball') {
         client0.stats.receivedSeqs.push(msg.seq);
         client0.stats.reconnected = true;
+        // Same createdAt-based latency measurement as the initial loop.
         if (msg.createdAt) {
           const created = new Date(msg.createdAt).getTime();
           const latency = receiveTime - created;

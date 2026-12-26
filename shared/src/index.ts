@@ -130,6 +130,8 @@ export interface WSBall {
   isWicket: boolean;
   wicketType?: WicketType;
   scoreboard: Scoreboard;
+  /** ISO timestamp of when this ball was committed by the simulator. */
+  createdAt: string;
 }
 
 export interface WSCommentary {
