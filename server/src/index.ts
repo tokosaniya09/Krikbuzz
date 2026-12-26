@@ -1,7 +1,7 @@
 import express from 'express';
 import { createServer } from 'http';
 import cors from 'cors';
-import cookieParser from 'cookie-parser';
+
 import healthRouter from './routes/health.js';
 import authRouter from './routes/auth.js';
 import matchesRouter from './routes/matches.js';
@@ -57,20 +57,29 @@ simulatorEvents.on('cycle_start', ({ cycle, innings, scoreboard }) => {
 // Middleware
 const allowedOrigins = process.env.NODE_ENV === 'production'
   ? [env.FRONTEND_URL]
-  : ['http://localhost:3001', 'http://localhost:3000', 'http://127.0.0.1:3001'];
+  : ['http://localhost:3000', 'http://localhost:3001', 'http://127.0.0.1:3001'];
 
 app.use(cors({
   origin: (origin, callback) => {
-    // Allow requests with no origin (like mobile apps, curl, or same-origin)
-    if (!origin || allowedOrigins.includes(origin)) {
-      callback(null, true);
+    if (!origin) {
+      return callback(null, true);
+    }
+    if (process.env.NODE_ENV === 'production') {
+      if (allowedOrigins.includes(origin)) {
+        callback(null, true);
+      } else {
+        callback(new Error('Not allowed by CORS'));
+      }
     } else {
-      callback(null, true); // Fallback to allowing in dev if needed, or strictly allow origin
+      if (allowedOrigins.includes(origin)) {
+        callback(null, true);
+      } else {
+        callback(null, false);
+      }
     }
   },
-  credentials: true,
 }));
-app.use(cookieParser());
+
 app.use(express.json());
 
 // Request logging

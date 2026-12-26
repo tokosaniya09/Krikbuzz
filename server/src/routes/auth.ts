@@ -103,13 +103,6 @@ async function handleSignup(req: Request, res: Response<AuthTokens | ErrorRespon
 
     const token = generateToken(tokenPayload);
 
-    res.cookie('kb_token', token, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
-      maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
-    });
-
     return res.status(201).json({
       token,
       user: {
@@ -158,13 +151,6 @@ async function handleLogin(req: Request, res: Response<AuthTokens | ErrorRespons
 
   const token = generateToken(tokenPayload);
 
-  res.cookie('kb_token', token, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
-    maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
-  });
-
   return res.json({
     token,
     user: {
@@ -198,11 +184,6 @@ router.post('/login', loginLimiter, async (req, res) => {
 });
 
 router.post('/logout', (req, res) => {
-  res.clearCookie('kb_token', {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
-  });
   return res.json({ ok: true });
 });
 

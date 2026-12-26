@@ -216,3 +216,6 @@ LLM_MODEL=model-name
 NODE_ENV=development
 PORT=3000
 ```
+## 11. Bearer Token in localStorage for Web Auth
+- **Decision:** The web client stores the JWT in `localStorage` under `kb_token` and sends it as `Authorization: Bearer <token>` on all authenticated requests. The server returns `{ token, user }` from login/signup and does not set any cookie. CORS is configured per environment: production allows only `FRONTEND_URL`, development allows `localhost:3000`, `localhost:3001`, and `127.0.0.1:3001`.
+- **Reason:** The contract requires the Bearer-token mechanism, and it works reliably across origins where HttpOnly cookies would be blocked by third-party cookie policies. **Trade-off:** tokens in `localStorage` are exposed to XSS; mitigated by never rendering untrusted HTML and by CSP, but accepted as a known risk for this app.

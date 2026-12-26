@@ -35,17 +35,42 @@ const RUN_COLORS: Record<number, string> = {
 // API helpers
 // ---------------------------------------------------------------------------
 
+function getToken(): string | null {
+  try {
+    return localStorage.getItem('kb_token')
+  } catch {
+    return null
+  }
+}
+
+function setToken(token: string | null) {
+  try {
+    if (token) localStorage.setItem('kb_token', token)
+    else localStorage.removeItem('kb_token')
+  } catch {}
+}
+
+async function authFetch(url: string, opts: RequestInit = {}) {
+  const token = getToken()
+  const headers = { ...(opts.headers || {}) } as any
+  if (token) headers['Authorization'] = `Bearer ${token}`
+  return fetch(url, { ...opts, headers })
+}
+
 async function fetchMe() {
-  const res = await fetch(`${API_BASE}/api/auth/me`, {
+  const res = await authFetch(`${API_BASE}/api/auth/me`, {
     headers: { 'Accept': 'application/json' },
   })
-  if (res.status === 401) return null
+  if (res.status === 401) {
+    setToken(null)
+    return null
+  }
   if (!res.ok) throw new Error(`Failed to restore session: ${res.status}`)
   return res.json() as Promise<{ user: User }>
 }
 
 async function fetchMyPrediction(innings: number, over: number) {
-  const res = await fetch(`${API_BASE}/api/matches/${MATCH_ID}/my-prediction?innings=${innings}&over=${over}`, {
+  const res = await authFetch(`${API_BASE}/api/matches/${MATCH_ID}/my-prediction?innings=${innings}&over=${over}`, {
     headers: { 'Accept': 'application/json' },
   })
   if (res.status === 401) return null
@@ -78,7 +103,7 @@ async function fetchChat() {
 }
 
 async function submitPrediction(innings: number, over: number, bucket: Bucket) {
-  const res = await fetch(`${API_BASE}/api/matches/${MATCH_ID}/predictions`, {
+  const res = await authFetch(`${API_BASE}/api/matches/${MATCH_ID}/predictions`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ innings, over, bucket }),
@@ -92,7 +117,7 @@ async function submitPrediction(innings: number, over: number, bucket: Bucket) {
 }
 
 async function sendChatMessage(text: string) {
-  const res = await fetch(`${API_BASE}/api/matches/${MATCH_ID}/chat`, {
+  const res = await authFetch(`${API_BASE}/api/matches/${MATCH_ID}/chat`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ text }),
@@ -106,8 +131,10 @@ async function sendChatMessage(text: string) {
 }
 
 async function logoutUser() {
-  const res = await fetch(`${API_BASE}/api/auth/logout`, { method: 'POST' })
-  if (!res.ok) throw new Error('Logout failed')
+  try {
+    await authFetch(`${API_BASE}/api/auth/logout`, { method: 'POST' })
+  } catch {}
+  setToken(null)
 }
 
 async function loginUser(email: string, password: string) {
@@ -118,7 +145,8 @@ async function loginUser(email: string, password: string) {
   })
   const body = await res.json()
   if (!res.ok) throw new Error(body.error?.message || 'Login failed')
-  return body as { user: User }
+  if (body.token) setToken(body.token)
+  return body as { user: User; token?: string }
 }
 
 async function signupUser(email: string, password: string, name: string) {
@@ -129,11 +157,12 @@ async function signupUser(email: string, password: string, name: string) {
   })
   const body = await res.json()
   if (!res.ok) throw new Error(body.error?.message || 'Signup failed')
-  return body as { user: User }
+  if (body.token) setToken(body.token)
+  return body as { user: User; token?: string }
 }
 
 async function askMatch(question: string) {
-  const res = await fetch(`${API_BASE}/api/matches/${MATCH_ID}/ask`, {
+  const res = await authFetch(`${API_BASE}/api/matches/${MATCH_ID}/ask`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ question }),
