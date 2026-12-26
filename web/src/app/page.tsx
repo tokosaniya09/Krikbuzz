@@ -35,6 +35,24 @@ const RUN_COLORS: Record<number, string> = {
 // API helpers
 // ---------------------------------------------------------------------------
 
+async function fetchMe() {
+  const res = await fetch(`${API_BASE}/api/auth/me`, {
+    headers: { 'Accept': 'application/json' },
+  })
+  if (res.status === 401) return null
+  if (!res.ok) throw new Error(`Failed to restore session: ${res.status}`)
+  return res.json() as Promise<{ user: User }>
+}
+
+async function fetchMyPrediction(innings: number, over: number) {
+  const res = await fetch(`${API_BASE}/api/matches/${MATCH_ID}/my-prediction?innings=${innings}&over=${over}`, {
+    headers: { 'Accept': 'application/json' },
+  })
+  if (res.status === 401) return null
+  if (!res.ok) throw new Error(`Failed to load prediction: ${res.status}`)
+  return res.json() as Promise<{ prediction: { cycle: number; innings: number; over: number; bucket: Bucket } | null }>
+}
+
 async function fetchMatchState() {
   const res = await fetch(`${API_BASE}/api/matches/${MATCH_ID}`)
   if (!res.ok) throw new Error(`Failed to load match: ${res.status}`)
@@ -59,13 +77,10 @@ async function fetchChat() {
   return res.json()
 }
 
-async function submitPrediction(token: string, innings: number, over: number, bucket: Bucket) {
+async function submitPrediction(innings: number, over: number, bucket: Bucket) {
   const res = await fetch(`${API_BASE}/api/matches/${MATCH_ID}/predictions`, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ innings, over, bucket }),
   })
   const body = await res.json().catch(() => ({}))
@@ -76,13 +91,10 @@ async function submitPrediction(token: string, innings: number, over: number, bu
   return body
 }
 
-async function sendChatMessage(token: string, text: string) {
+async function sendChatMessage(text: string) {
   const res = await fetch(`${API_BASE}/api/matches/${MATCH_ID}/chat`, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ text }),
   })
   const body = await res.json().catch(() => ({}))
@@ -93,6 +105,11 @@ async function sendChatMessage(token: string, text: string) {
   return body
 }
 
+async function logoutUser() {
+  const res = await fetch(`${API_BASE}/api/auth/logout`, { method: 'POST' })
+  if (!res.ok) throw new Error('Logout failed')
+}
+
 async function loginUser(email: string, password: string) {
   const res = await fetch(`${API_BASE}/api/auth/login`, {
     method: 'POST',
@@ -101,7 +118,7 @@ async function loginUser(email: string, password: string) {
   })
   const body = await res.json()
   if (!res.ok) throw new Error(body.error?.message || 'Login failed')
-  return body as { token: string; user: User }
+  return body as { user: User }
 }
 
 async function signupUser(email: string, password: string, name: string) {
@@ -112,16 +129,13 @@ async function signupUser(email: string, password: string, name: string) {
   })
   const body = await res.json()
   if (!res.ok) throw new Error(body.error?.message || 'Signup failed')
-  return body as { token: string; user: User }
+  return body as { user: User }
 }
 
-async function askMatch(token: string, question: string) {
+async function askMatch(question: string) {
   const res = await fetch(`${API_BASE}/api/matches/${MATCH_ID}/ask`, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ question }),
   })
   const body = await res.json()
@@ -459,7 +473,7 @@ function PredictionPanel({
   myPrediction,
   predictionStatus,
   predictionError,
-  token,
+  user,
   onSubmit,
 }: {
   openForPredictions: number | null
@@ -467,7 +481,7 @@ function PredictionPanel({
   myPrediction: { cycle: number; innings: number; over: number; bucket: Bucket } | null
   predictionStatus: 'idle' | 'submitting' | 'submitted' | 'error'
   predictionError: string | null
-  token: string | null
+  user: User | null
   onSubmit: (bucket: Bucket) => void
 }) {
   const [bucket, setBucket] = useState<Bucket>('0-5')
@@ -475,7 +489,7 @@ function PredictionPanel({
   const alreadyPredicted = myPrediction != null
 
   const handleSubmit = () => {
-    if (!token) return
+    if (!user) return
     if (!isOpen || alreadyPredicted) return
     onSubmit(bucket)
   }
@@ -486,7 +500,7 @@ function PredictionPanel({
         Predict the over
       </h2>
 
-      {!token ? (
+      {!user ? (
         <div className="rounded-lg bg-[#162d2d] border border-[#234040] p-3">
           <p className="text-xs text-[#e8efe8] mb-2">Log in to place predictions.</p>
           <Button onClick={() => window.dispatchEvent(new Event('open-auth'))} className="w-full text-xs">
@@ -534,7 +548,7 @@ function PredictionPanel({
             {predictionStatus === 'submitting' ? 'Submitting…' : 'Place prediction'}
           </Button>
           {predictionError && (
-            <p className="mt-2 text-[10px] text-[#f5b7b1]">{predictionError}</p>
+            <p className="text-[10px] text-[#f5b7b1] mt-2">{predictionError}</p>
           )}
         </>
       )}
@@ -596,7 +610,7 @@ function LeaderboardPanel({ entries, userId }: { entries: LeaderboardEntry[]; us
 
 // ---------- Fan chat ----------
 
-function FanChat({ token, user, messages, setMessages }: { token: string | null; user: User | null; messages: { id: string; userId: string; userName: string; text: string; createdAt: string }[]; setMessages: React.Dispatch<React.SetStateAction<{ id: string; userId: string; userName: string; text: string; createdAt: string }[]>> }) {
+function FanChat({ user, messages, setMessages }: { user: User | null; messages: { id: string; userId: string; userName: string; text: string; createdAt: string }[]; setMessages: React.Dispatch<React.SetStateAction<{ id: string; userId: string; userName: string; text: string; createdAt: string }[]>> }) {
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -623,11 +637,11 @@ function FanChat({ token, user, messages, setMessages }: { token: string | null;
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!token || !input.trim()) return
+    if (!user || !input.trim()) return
     setError(null)
     setSending(true)
     try {
-      const body = await sendChatMessage(token, input.trim())
+      const body = await sendChatMessage(input.trim())
       setInput('')
       setMessages((prev) => [body.message, ...prev])
     } catch (err) {
@@ -653,9 +667,9 @@ function FanChat({ token, user, messages, setMessages }: { token: string | null;
             <div key={m.id} className={`flex gap-2 text-xs ${
               m.userId === user?.id ? 'flex-row-reverse' : ''
             }`}>
-              <div className="max-w-[80%] break-words p-2 rounded-lg ${
+              <div className={`max-w-[80%] break-words p-2 rounded-lg ${
                 m.userId === user?.id ? 'bg-[#162d2d] text-[#e8efe8]' : 'bg-[#1a242a] text-[#cbd5e1]'
-              }">
+              }`}>
                 <p>{m.text}</p>
                 <span className="text-[9px] mt-1 block opacity-60">{m.userName}</span>
               </div>
@@ -663,7 +677,7 @@ function FanChat({ token, user, messages, setMessages }: { token: string | null;
           ))
         )}
       </div>
-      {!token ? (
+      {!user ? (
         <div className="flex-shrink-0 mt-3 rounded-lg bg-[#162d2d] border border-[#234040] p-3">
           <p className="text-xs text-[#e8efe8] mb-2">Log in to join the chat.</p>
           <Button onClick={() => window.dispatchEvent(new Event('open-auth'))} className="w-full text-xs">
@@ -690,7 +704,7 @@ function FanChat({ token, user, messages, setMessages }: { token: string | null;
 
 // ---------- Ask the Match ----------
 
-function AskMatch({ token }: { token: string | null }) {
+function AskMatch({ user }: { user: User | null }) {
   const [question, setQuestion] = useState('')
   const [answer, setAnswer] = useState<string | null>(null)
   const [asking, setAsking] = useState(false)
@@ -698,7 +712,7 @@ function AskMatch({ token }: { token: string | null }) {
 
   const handleAsk = async (e: React.FormEvent, q: string) => {
     e.preventDefault()
-    if (!token) {
+    if (!user) {
       setError('Log in to ask the match.')
       return
     }
@@ -706,7 +720,7 @@ function AskMatch({ token }: { token: string | null }) {
     setAsking(true)
     setError(null)
     try {
-      const body = await askMatch(token, q.trim())
+      const body = await askMatch(q.trim())
       setAnswer(typeof body.answer === 'string' ? body.answer : 'No answer returned.')
       setQuestion('')
     } catch (err) {
@@ -730,13 +744,13 @@ function AskMatch({ token }: { token: string | null }) {
             key={q}
             onClick={(e) => {
               e.preventDefault()
-              if (!token) {
+              if (!user) {
                 setError('Log in to ask the match.')
                 return
               }
               setAsking(true)
               setError(null)
-              askMatch(token, q)
+              askMatch(q)
                 .then((b) => setAnswer(typeof b.answer === 'string' ? b.answer : 'No answer returned.'))
                 .catch((err) => setError(err instanceof Error ? err.message : 'Ask failed'))
                 .finally(() => setAsking(false))
@@ -771,13 +785,13 @@ function AskMatch({ token }: { token: string | null }) {
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
           placeholder="Ask about the match…"
-          disabled={!token || asking}
+          disabled={!user || asking}
         />
-        <Button variant="primary" type="submit" disabled={!token || asking || !question.trim()} className="px-3">
+        <Button variant="primary" type="submit" disabled={!user || asking || !question.trim()} className="px-3">
           {asking ? 'Asking…' : 'Ask'}
         </Button>
       </form>
-      {!token && (
+      {!user && (
         <p className="mt-2 text-[10px] text-[#9aa7a0]">Log in to ask questions about the match.</p>
       )}
     </section>
@@ -801,7 +815,7 @@ function AuthModal({
   mode: AuthMode
   setMode: (m: AuthMode) => void
   onClose: () => void
-  onAuthSuccess: (user: User, token: string) => void
+  onAuthSuccess: (user: User) => void
   onAuthError: (message: string) => void
   onAuthStart: () => void
   authStatus: 'idle' | 'submitting' | 'success' | 'error'
@@ -818,7 +832,7 @@ function AuthModal({
     onAuthStart()
     try {
       const result = mode === 'login' ? await loginUser(email, password) : await signupUser(email, password, name)
-      onAuthSuccess(result.user, result.token)
+      onAuthSuccess(result.user)
     } catch (err) {
       onAuthError(err instanceof Error ? err.message : 'Authentication failed')
     }
@@ -883,12 +897,12 @@ export default function Home() {
   const [error, setError] = useState<string | null>(null)
 
   // Auth state
-  const [token, setToken] = useState<string | null>(null)
   const [user, setUser] = useState<User | null>(null)
   const [authModalOpen, setAuthModalOpen] = useState(false)
   const [authMode, setAuthMode] = useState<AuthMode>('login')
   const [authStatus, setAuthStatus] = useState<'idle' | 'submitting' | 'success' | 'error'>('idle')
   const [authError, setAuthError] = useState<string | null>(null)
+  const [restoringSession, setRestoringSession] = useState(true)
 
   // Fan chat messages
   const [messages, setMessages] = useState<{ id: string; userId: string; userName: string; text: string; createdAt: string }[]>([])
@@ -907,11 +921,26 @@ export default function Home() {
   const historyFetchRef = useRef(false)
 
   // ---------------------------------------------------------------------------
-  // Initial load
+  // Initial load & Session restoration
   // ---------------------------------------------------------------------------
 
   useEffect(() => {
     let cancelled = false
+
+    async function restore() {
+      try {
+        const me = await fetchMe()
+        if (cancelled) return
+        if (me) {
+          setUser(me.user)
+        }
+      } catch {
+        // best-effort
+      } finally {
+        if (!cancelled) setRestoringSession(false)
+      }
+    }
+
     async function load() {
       try {
         setLoading(true)
@@ -952,9 +981,29 @@ export default function Home() {
         setLoading(false)
       }
     }
+
+    restore()
     load()
     return () => { cancelled = true }
   }, [])
+
+  // Restore prediction when user or openForPredictions changes
+  useEffect(() => {
+    if (!user || openForPredictions == null || currentInnings == null) {
+      setMyPrediction(null)
+      return
+    }
+
+    let cancelled = false
+    fetchMyPrediction(currentInnings, openForPredictions)
+      .then((data) => {
+        if (cancelled) return
+        setMyPrediction(data?.prediction || null)
+      })
+      .catch(() => {})
+
+    return () => { cancelled = true }
+  }, [user, currentInnings, openForPredictions])
 
   // ---------------------------------------------------------------------------
   // WebSocket
@@ -1097,11 +1146,11 @@ export default function Home() {
 
   const handlePlacePrediction = useCallback(
     async (bucket: Bucket) => {
-      if (!token || !currentInnings || openForPredictions == null) return
+      if (!user || !currentInnings || openForPredictions == null) return
       setPredictionStatus('submitting')
       setPredictionError(null)
       try {
-        const result = await submitPrediction(token, currentInnings, openForPredictions, bucket)
+        const result = await submitPrediction(currentInnings, openForPredictions, bucket)
         setPredictionStatus('submitted')
         setMyPrediction({ cycle: result.cycle, innings: result.innings, over: result.over, bucket: result.bucket })
       } catch (err) {
@@ -1109,12 +1158,11 @@ export default function Home() {
         setPredictionError(err instanceof Error ? err.message : 'Prediction failed')
       }
     },
-    [token, currentInnings, openForPredictions]
+    [user, currentInnings, openForPredictions]
   )
 
-  const handleAuthSuccess = useCallback((u: User, token: string) => {
+  const handleAuthSuccess = useCallback((u: User) => {
     setUser(u)
-    setToken(token)
     setAuthModalOpen(false)
     setAuthStatus('idle')
     setAuthError(null)
@@ -1125,16 +1173,28 @@ export default function Home() {
     setAuthStatus('error')
   }, [])
 
+  const handleLogout = useCallback(async () => {
+    try {
+      await logoutUser()
+      setUser(null)
+      setMyPrediction(null)
+      setPredictionStatus('idle')
+      setPredictionError(null)
+    } catch {
+      // ignore
+    }
+  }, [])
+
   // ---------------------------------------------------------------------------
   // Render
   // ---------------------------------------------------------------------------
 
-  if (loading) {
+  if (loading || restoringSession) {
     return (
       <div className="min-h-screen bg-[#0b1616] text-[#e8efe8] flex items-center justify-center">
         <div className="flex flex-col items-center gap-2">
           <div className="w-8 h-8 border-2 border-[#d4a017] border-t-transparent rounded-full animate-spin" />
-          <span className="text-sm text-[#9aa7a0]">Loading match…</span>
+          <span className="text-sm text-[#9aa7a0]">{loading ? 'Loading match…' : 'Restoring session…'}</span>
         </div>
       </div>
     )
@@ -1158,13 +1218,7 @@ export default function Home() {
         wsStatus={wsStatus}
         user={user}
         onLogin={() => setAuthModalOpen(true)}
-        onLogout={() => {
-          setToken(null)
-          setUser(null)
-          setMyPrediction(null)
-          setPredictionStatus('idle')
-          setPredictionError(null)
-        }}
+        onLogout={handleLogout}
         activeView={activeView}
         setActiveView={setActiveView}
       />
@@ -1190,10 +1244,10 @@ export default function Home() {
                   myPrediction={myPrediction}
                   predictionStatus={predictionStatus}
                   predictionError={predictionError}
-                  token={token}
+                  user={user}
                   onSubmit={handlePlacePrediction}
                 />
-                <AskMatch token={token} />
+                <AskMatch user={user} />
                 <LeaderboardPanel entries={leaderboard} userId={user?.id ?? null} />
               </div>
             </div>
@@ -1208,16 +1262,16 @@ export default function Home() {
               myPrediction={myPrediction}
               predictionStatus={predictionStatus}
               predictionError={predictionError}
-              token={token}
+              user={user}
               onSubmit={handlePlacePrediction}
             />
             <LeaderboardPanel entries={leaderboard} userId={user?.id ?? null} />
           </div>
         )}
 
-        {activeView === 'chat' && <FanChat token={token} user={user} messages={messages} setMessages={setMessages} />}
+        {activeView === 'chat' && <FanChat user={user} messages={messages} setMessages={setMessages} />}
 
-        {activeView === 'ask' && <AskMatch token={token} />}
+        {activeView === 'ask' && <AskMatch user={user} />}
       </main>
 
       <AuthModal

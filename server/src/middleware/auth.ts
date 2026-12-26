@@ -17,11 +17,14 @@ export interface AuthenticatedRequest extends Request {
 
 export function authMiddleware(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Missing or invalid authorization header' } });
+  const token = authHeader?.startsWith('Bearer ')
+    ? authHeader.slice(7)
+    : (req.cookies && (req.cookies as any).kb_token);
+
+  if (!token) {
+    return res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Missing or invalid authentication' } });
   }
 
-  const token = authHeader.slice(7);
   try {
     const decoded = jwt.verify(token, env.JWT_SECRET) as TokenPayload;
     req.user = decoded;

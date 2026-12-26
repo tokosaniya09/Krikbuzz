@@ -43,4 +43,6 @@ export const env = {
   LLM_BASE_URL: getEnv('LLM_BASE_URL', 'https://api.example.com/v1'),
   LLM_API_KEY: getEnv('LLM_API_KEY', 'sk-placeholder'),
   LLM_MODEL: getEnv('LLM_MODEL', 'model-name'),
+  FRONTEND_URL: getEnv('FRONTEND_URL', 'http://localhost:3001'),
+  COOKIE_DOMAIN: getEnv('COOKIE_DOMAIN', 'localhost'),
 };

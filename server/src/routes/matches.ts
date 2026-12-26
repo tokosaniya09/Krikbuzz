@@ -276,4 +276,62 @@ router.post('/:id/predictions', authMiddleware, async (req: AuthenticatedRequest
   return res.status(201).json({ ok: true, cycle: predCycle, innings: predInnings, over: predOver, bucket });
 });
 
+// GET /api/matches/:id/my-prediction
+router.get('/:id/my-prediction', authMiddleware, async (req: AuthenticatedRequest, res: Response<any | ErrorResponse>) => {
+  const matchId = req.params.id;
+  const userId = req.user!.id;
+
+  // Get current match state to find the relevant over
+  const latestBalls = await db.select().from(schema.balls)
+    .where(eq(schema.balls.matchId, matchId))
+    .orderBy(desc(schema.balls.seq))
+    .limit(1);
+
+  let cycle = 1;
+  let innings = 1;
+  let over = 1;
+  let ballInOver = 0;
+
+  if (latestBalls.length > 0) {
+    const b = latestBalls[0];
+    cycle = b.cycle;
+    innings = b.innings;
+    over = b.over;
+    ballInOver = b.ballInOver;
+  }
+
+  const openOver = getOpenPredictionOver({
+    matchId,
+    cycle,
+    innings: innings as 1 | 2,
+    over: over - 1,
+    ballInOver,
+    totalRuns: 0, wickets: 0, rng: {} as any, striker: '', nonStriker: '', nextBatterIndex: 0, bowler: '', lastBowler: null, targetRuns: null, isInningsComplete: false, isMatchComplete: false, inningsEndReason: null,
+  });
+
+  // Find prediction for this open over
+  const [prediction] = await db.select().from(schema.predictions)
+    .where(and(
+      eq(schema.predictions.matchId, matchId),
+      eq(schema.predictions.userId, userId),
+      eq(schema.predictions.cycle, openOver.cycle),
+      eq(schema.predictions.innings, openOver.innings),
+      eq(schema.predictions.over, openOver.over)
+    ))
+    .limit(1);
+
+  if (!prediction) {
+    return res.json({ prediction: null });
+  }
+
+  return res.json({
+    prediction: {
+      cycle: prediction.cycle,
+      innings: prediction.innings,
+      over: prediction.over,
+      bucket: prediction.bucket,
+    }
+  });
+});
+
 export default router;

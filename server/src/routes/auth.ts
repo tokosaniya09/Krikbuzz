@@ -103,6 +103,13 @@ async function handleSignup(req: Request, res: Response<AuthTokens | ErrorRespon
 
     const token = generateToken(tokenPayload);
 
+    res.cookie('kb_token', token, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+      maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
+    });
+
     return res.status(201).json({
       token,
       user: {
@@ -151,6 +158,13 @@ async function handleLogin(req: Request, res: Response<AuthTokens | ErrorRespons
 
   const token = generateToken(tokenPayload);
 
+  res.cookie('kb_token', token, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+    maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
+  });
+
   return res.json({
     token,
     user: {
@@ -181,6 +195,36 @@ router.post('/login', loginLimiter, async (req, res) => {
     console.error('Login error:', err);
     res.status(500).json({ error: { code: 'INTERNAL_ERROR', message: 'Login failed' } });
   }
+});
+
+router.post('/logout', (req, res) => {
+  res.clearCookie('kb_token', {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+  });
+  return res.json({ ok: true });
+});
+
+import { authMiddleware } from '../middleware/auth.js';
+router.get('/me', authMiddleware, async (req: AuthenticatedRequest, res) => {
+  const userId = req.user?.id;
+  if (!userId) {
+    return res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Not authenticated' } });
+  }
+  const [user] = await db.select().from(schema.users).where(eq(schema.users.id, userId)).limit(1);
+  if (!user) {
+    return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'User not found' } });
+  }
+  return res.json({
+    user: {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      role: user.role,
+      createdAt: user.createdAt,
+    }
+  });
 });
 
 // Test-only route to verify requireAdmin middleware works
