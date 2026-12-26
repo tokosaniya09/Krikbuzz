@@ -116,3 +116,9 @@ export const chatMessages = pgTable('chat_messages', {
 }, (table) => ({
   matchCreatedIdx: index('chat_messages_match_created_idx').on(table.matchId, table.createdAt),
 }));
+
+export const settings = pgTable('settings', {
+  key: text('key').primaryKey(),
+  value: text('value').notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});

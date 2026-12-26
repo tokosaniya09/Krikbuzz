@@ -12,6 +12,8 @@ import { setupWebSocketServer, broadcastBall, broadcastOverStart, broadcastOverE
 import { env } from './utils/env.js';
 import { Simulator, simulatorEvents } from './simulator/scheduler.js';
 import { getOpenPredictionOver, type MatchState } from '@krikbuzz/shared';
+import settingsRouter from './routes/settings.js';
+import { generateCommentaryForBall } from './services/commentary.js';
 
 const app = express();
 const httpServer = createServer(app);
@@ -23,6 +25,8 @@ const simulator = new Simulator(DEMO_MATCH_ID);
 // Wire simulator events to WebSocket broadcasts
 simulatorEvents.on('ball', ({ ball, scoreboard }) => {
   broadcastBall(DEMO_MATCH_ID, ball, scoreboard);
+  // Async commentary generation — must never block the simulator
+  generateCommentaryForBall(ball).catch((e) => console.error('Commentary gen error:', e));
 });
 
 simulatorEvents.on('over_start', ({ over }) => {
@@ -95,6 +99,7 @@ app.use('/api/matches', matchesRouter);
 app.use('/api/matches', chatRouter);
 app.use('/api/matches', askRouter);
 app.use('/api/matches', simulateRouter);
+app.use('/api/settings', settingsRouter);
 
 // 404 handler
 app.use((_req, res) => {

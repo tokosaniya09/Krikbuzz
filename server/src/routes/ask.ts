@@ -1,9 +1,11 @@
 import { Router, Response } from 'express';
+import { z } from 'zod';
 import { authMiddleware } from '../middleware/auth.js';
 import { AskResponse, ErrorResponse } from '@krikbuzz/shared';
 import { db, schema } from '../db/index.js';
 import { eq } from 'drizzle-orm';
 import { randomUUID } from 'crypto';
+import { grokGenerate } from '../services/grok.js';
 
 const router = Router();
 
@@ -51,9 +53,9 @@ router.post('/:id/ask', authMiddleware, async (req, res: Response<any | ErrorRes
     return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Match not found' } });
   }
 
-  // For now, provide a basic response with match context
-  // In a full implementation, this would call the LLM with match data
-  const answer = `Regarding your question about match ${matchId}: The match is currently in progress. Check the live scoreboard for current runs, wickets, and overs.`;
+  // Grok-powered answer, grounded in match data only
+  const prompt = `You are a cricket analyst. Answer the user's question about match ${matchId} using only match data available; do not invent statistics. Question: ${question.trim()}`;
+  const answer = (await grokGenerate(prompt)) || 'AI commentary unavailable. Please try again later.';
 
   try {
     // Insert the ask record
