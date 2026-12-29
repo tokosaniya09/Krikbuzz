@@ -322,6 +322,24 @@ curl -X POST http://localhost:3000/api/auth/login \
 - **Throwing listener kills simulator loop**: `simulatorEvents.emit()` calls crashed the tick loop when a listener threw. Added `safeEmit()` wrapper that swallows per-listener errors so one throwing listener never stops the loop; all emit sites now use `safeEmit`.
 - **Cycle numbering off-by-one**: `startNextCycle` increments cycle; first match completion produces cycle 2. Test expectation corrected to [1, 2, 3, 4].
 
+### Phase 4 — Realtime Redis implementation (2026-12-29)
+
+**Implemented:**
+- Added `ioredis` for horizontal scaling via Redis Pub/Sub.
+- Implemented `RedisBroadcastAdapter` extending `BroadcastAdapter`.
+- Refactored `BroadcastAdapter` (`broadcast.ts`) to be reassignable (`let`) and allow subclassing (`protected` fields, `publishLocal` method).
+- Wired `RedisBroadcastAdapter` into `server/src/index.ts` boot sequence: instantiates and replaces `broadcastAdapter` if `REDIS_URL` is configured, with graceful cleanup on process termination.
+- Added self-echo prevention using a unique `INSTANCE_ID`.
+- **Verified**:
+  - Unit tests for `RedisBroadcastAdapter` pass (100% pass rate).
+  - Local WebSocket broadcast continues working correctly when `REDIS_URL` is blank (fallback).
+
+**Key files:**
+- `server/src/ws/broadcast.ts` — Base adapter refactor
+- `server/src/ws/redis-broadcast-adapter.ts` — Redis Pub/Sub implementation
+- `server/src/ws/redis-broadcast-adapter.test.ts` — 5 unit tests for adapter
+- `server/src/index.ts` — Redis wiring
+
 ---
 
 ## Open Issues

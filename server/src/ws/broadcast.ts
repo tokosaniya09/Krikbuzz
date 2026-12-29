@@ -15,8 +15,8 @@ const PING_INTERVAL = 30000;
 const PONG_TIMEOUT = 10000;
 
 export class BroadcastAdapter {
-  private clients = new Map<string, Set<ClientInfo>>();
-  private heartbeats = new Map<ClientInfo, ReturnType<typeof setTimeout>>();
+  protected clients = new Map<string, Set<ClientInfo>>();
+  protected heartbeats = new Map<ClientInfo, ReturnType<typeof setTimeout>>();
 
   addClient(matchId: string, ws: WebSocket): ClientInfo {
     if (!this.clients.has(matchId)) this.clients.set(matchId, new Set());
@@ -55,7 +55,7 @@ export class BroadcastAdapter {
     return undefined;
   }
 
-  publish(matchId: string, message: any) {
+  protected publishLocal(matchId: string, message: any) {
     const set = this.clients.get(matchId);
     if (!set) return;
     const json = JSON.stringify(message);
@@ -77,6 +77,10 @@ export class BroadcastAdapter {
         }
       }
     }
+  }
+
+  publish(matchId: string, message: any) {
+    this.publishLocal(matchId, message);
   }
 
   drainBufferedMessagesAndTransition(ws: WebSocket) {
@@ -128,5 +132,5 @@ export class BroadcastAdapter {
   }
 }
 
-export const broadcastAdapter = new BroadcastAdapter();
+export let broadcastAdapter = new BroadcastAdapter();
 export { WS_REPLAY_CHUNK, WS_REPLAY_MAX, BUFFER_CAP };

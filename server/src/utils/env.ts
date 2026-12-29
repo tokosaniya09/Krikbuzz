@@ -45,4 +45,5 @@ export const env = {
   LLM_MODEL: getEnv('LLM_MODEL', 'model-name'),
   FRONTEND_URL: getEnv('FRONTEND_URL', 'http://localhost:3001'),
   COOKIE_DOMAIN: getEnv('COOKIE_DOMAIN', 'localhost'),
+  REDIS_URL: getEnv('REDIS_URL', ''),
 };

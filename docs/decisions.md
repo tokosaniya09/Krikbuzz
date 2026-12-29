@@ -43,9 +43,9 @@ This document records the core architectural decisions, business rules, and desi
 - **Decision:** Late joiners (new WebSocket connections or page loads) get current state — scoreboard, open over for predictions, and match info — from `GET /api/matches/:id`. The WebSocket `since` parameter is used only for replaying missed balls after reconnect.
 - **Reason:** Keeps WebSocket connection simple (ball stream only); initial state loaded via standard REST.
 
----
-
-## Phase 1 Plan: Setup & Schema
+## 11. Redis Pub/Sub Broadcast
+- **Decision:** WebSocket messages are broadcast using Redis Pub/Sub when `REDIS_URL` is set, with an in-memory fallback. Each message payload includes an `instanceId` to allow publishers to self-echo, which subscribers use to ignore their own broadcasts.
+- **Reason:** Enables horizontal scaling across multiple server instances (e.g., in a containerized environment) while maintaining a simple, zero-configuration local dev experience using the in-memory fallback.
 
 ### A. Drizzle Schema (Tables)
 

@@ -12,6 +12,8 @@ import { setupWebSocketServer, broadcastBall, broadcastOverStart, broadcastOverE
 import { env } from './utils/env.js';
 import { Simulator, simulatorEvents } from './simulator/scheduler.js';
 import { getOpenPredictionOver, type MatchState } from '@krikbuzz/shared';
+import { broadcastAdapter } from './ws/broadcast.js';
+import { RedisBroadcastAdapter } from './ws/redis-broadcast-adapter.js';
 import settingsRouter from './routes/settings.js';
 import { generateCommentaryForBall } from './services/commentary.js';
 
@@ -21,6 +23,24 @@ const httpServer = createServer(app);
 // Simulator setup
 const DEMO_MATCH_ID = 'demo';
 const simulator = new Simulator(DEMO_MATCH_ID);
+
+// Wire up Redis broadcast adapter when REDIS_URL is set; fall back to in-memory otherwise.
+// The live binding on broadcastAdapter means ws/handler.js sees the reassignment automatically.
+if (env.REDIS_URL) {
+  (async () => {
+    const redisAdapter = new RedisBroadcastAdapter();
+    broadcastAdapter = redisAdapter;
+
+    process.on('SIGINT', async () => {
+      await redisAdapter.close().catch(() => {});
+      process.exit(0);
+    });
+    process.on('SIGTERM', async () => {
+      await redisAdapter.close().catch(() => {});
+      process.exit(0);
+    });
+  })();
+}
 
 // Wire simulator events to WebSocket broadcasts
 simulatorEvents.on('ball', ({ ball, scoreboard }) => {
